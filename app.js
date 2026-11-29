@@ -422,7 +422,7 @@ function del(id){return req((res,rej)=>{const r=db.transaction(STORE,"readwrite"
 async function seedDB(){if((await getAll()).length===0)for(const x of seed)await put(x)}
 function go(v){view=v;render();document.getElementById("backBtn").classList.toggle("hidden",v==="home")}
 function layout(title,body){document.getElementById("title").textContent=title;document.getElementById("screen").innerHTML=body}
-function render(){({home,customers,upcoming,faultsView,modelsView,codesView,tools,aiView,dispatcher}[view]||home)()}
+function render(){({home,customers,upcoming,faultsView,modelsView,codesView,tools,aiView,dispatcher:window.dispatcher||home}[view]||home)()}
 function home(){layout("Klima servis",`<div class="hero"><h1>Helios Klima Servis Bobby</h1><p>Sve što ti treba na terenu — korisnici, montaže, servisi, popravke, kvarovi, šifre, fotografije i dokumentacija.</p></div><div class="grid">
 <button class="tile" onclick="go('faultsView')"><div class="emoji">🔧</div><b>Kvarovi</b><span>Simptom, mogući uzrok, deo, provera i rešavanje</span></button>
 <button class="tile" onclick="go('modelsView')"><div class="emoji">❄️</div><b>Modeli klime</b><span>Marka, model, INVERTER i ON/OFF</span></button>
