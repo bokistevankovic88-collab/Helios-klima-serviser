@@ -1,5 +1,5 @@
 
-const CACHE = "helios-pages-v8";
+const CACHE = "helios-pages-v10";
 
 const ASSETS = [
   "./",

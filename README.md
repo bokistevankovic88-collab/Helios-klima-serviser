@@ -36,3 +36,13 @@ Uploaduj sve fajlove iz ovog foldera u public GitHub repository. Settings → Pa
 5. Isto uraditi na Aninom iPhone-u ako želi da i ona dobija iste podsetnike.
 
 Napomena: lokalna baza korisnika je na svakom telefonu odvojena. Zajednički Ana ↔ Bobi servisni nalozi idu preko Supabase-a, ali podsetnik u Apple Kalendaru se dodaje na uređaju na kojem je kalendar fajl otvoren.
+
+
+## Zajednicki nedeljni kalendar (datum + vreme)
+1. U Supabase-u otvori SQL Editor i pokreni sadrzaj fajla `kalendar_supabase.sql` jednom. Ova dopuna dodaje samo kolonu `scheduled_time` i indeks; ne brise niti menja postojece naloge.
+2. Na GitHub-u zameni fajlove aplikacije fajlovima iz ovog ZIP-a.
+3. U Ana ↔ Bobi obrascu unesi datum i vreme dolaska kao i do sada unosis ostale podatke.
+4. Nedeljni kalendar prikazuje ponedeljak–nedelju, broj poslova po danu, vreme, ime, telefon, adresu i link ka Google Maps ako je unet. Termini su poredjani po vremenu.
+5. Drugi uredjaj preuzima izmene automatski dok je Helios otvoren (provera na 10 sekundi).
+
+Stari nalozi bez vremena ostaju vidljivi u kalendaru kao „Vreme nije odredjeno“. Postojeci finansijski modul i push funkcija nisu menjani ovom dopunom.
