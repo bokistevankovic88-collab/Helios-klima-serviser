@@ -12,6 +12,8 @@ const state={
   auth:null,
   role:localStorage.getItem(ROLE_KEY)||"bobi",
   jobs:[],
+  finances:[],
+  financeJobId:null,
   recoveryToken:null
 };
 
@@ -248,6 +250,12 @@ async function jobs(){
   );
 }
 
+async function financeRows(){
+  const t=team();
+  if(!t)throw Error("Nedostaje tim kod");
+  return api(`/rest/v1/service_finances?team_code=${encodeURIComponent("eq."+t)}&order=work_date.desc,created_at.desc&limit=500`);
+}
+
 async function createJob(j){
 
   return api(
@@ -411,6 +419,7 @@ function dashboard(){
     <div class="section">
 
       <div class="row">
+        <button class="btn" onclick="cloudFinance()">💰 Finansije</button>
         <button class="btn ${isAna?"primary":""}" onclick="cloudRole('ana')">Ana</button>
         <button class="btn ${!isAna?"primary":""}" onclick="cloudRole('bobi')">Bobi</button>
         <button class="btn" onclick="cloudRefresh()">↻ Osveži</button>
@@ -579,6 +588,7 @@ function drawJobs(){
 
             `}
 
+            <button class="btn" onclick="cloudFinanceOpen('${j.id}')">💰 Finansije</button>
             <button class="btn" onclick="cloudDeleteJob('${j.id}')">🗑 Obriši</button>
 
           </div>
@@ -591,6 +601,177 @@ function drawJobs(){
   `:`
     <div class="empty">Nema servisa.</div>
   `;
+}
+
+
+/* FINANSIJE MONTAŽA I SERVISA */
+
+function money(n){
+  return (Number(n)||0).toLocaleString("sr-RS",{minimumFractionDigits:2,maximumFractionDigits:2})+" RSD";
+}
+
+function financeMaterialTotal(record){
+  const r=record||{};
+  const fixed=(Number(r.copper_meters)||0)*(Number(r.copper_price)||0)+
+    (Number(r.cable_meters)||0)*(Number(r.cable_price)||0)+
+    (Number(r.hose_meters)||0)*(Number(r.hose_price)||0);
+  const extras=Array.isArray(r.other_items)?r.other_items:[];
+  return fixed+extras.reduce((sum,x)=>sum+(Number(x.qty)||0)*(Number(x.price)||0),0);
+}
+
+function financeItemsHTML(items){
+  const rows=Array.isArray(items)&&items.length?items:[{name:"",qty:"",price:""}];
+  return rows.map((x,i)=>`<div class="card" style="padding:10px;margin:8px 0" data-extra-row>
+    <div class="field"><label>Opis dodatnog materijala</label><input data-extra-name value="${esc(x.name||"")}" placeholder="Npr. nosači, kanalica, tiplovi..."></div>
+    <div class="two"><div class="field"><label>Količina</label><input data-extra-qty type="number" min="0" step="0.01" value="${esc(x.qty??"")}" oninput="cloudFinanceCalc()"></div><div class="field"><label>Cena po jedinici (RSD)</label><input data-extra-price type="number" min="0" step="0.01" value="${esc(x.price??"")}" oninput="cloudFinanceCalc()"></div></div>
+    <button class="btn small danger" type="button" onclick="cloudFinanceRemoveExtra(this)">Ukloni stavku</button>
+  </div>`).join("");
+}
+
+function cloudFinance(){
+  stopPoll();
+  financeRows().then(rows=>{
+    state.finances=rows||[];
+    drawFinance();
+  }).catch(e=>toast("Finansije: "+e.message));
+}
+
+function drawFinance(){
+  const jobsList=state.jobs||[];
+  const records=state.finances||[];
+  const today=new Date();
+  const monthKey=today.getFullYear()+"-"+String(today.getMonth()+1).padStart(2,"0");
+  const todayKey=today.toISOString().slice(0,10);
+  const yearKey=String(today.getFullYear());
+  const daily=records.filter(r=>(r.work_date||"")===todayKey);
+  const current=records.filter(r=>(r.work_date||"").slice(0,7)===monthKey);
+  const yearly=records.filter(r=>(r.work_date||"").slice(0,4)===yearKey);
+  const sumIncome=a=>a.reduce((s,r)=>s+(Number(r.amount_charged)||0),0);
+  const sumCost=a=>a.reduce((s,r)=>s+financeMaterialTotal(r),0);
+  const dailyProfit=sumIncome(daily)-sumCost(daily);
+  const monthProfit=sumIncome(current)-sumCost(current);
+  const yearProfit=sumIncome(yearly)-sumCost(yearly);
+  const allProfit=sumIncome(records)-sumCost(records);
+  document.getElementById("title").textContent="Helios — Finansije";
+  document.getElementById("screen").innerHTML=`<div class="section">
+    <div class="row"><button class="btn" onclick="cloudFinanceBack()">← Nazad</button><button class="btn" onclick="cloudFinance()">↻ Osveži</button></div>
+    <div class="card"><h2>Pregled zarade</h2>
+      <div class="stat"><span>Današnja zarada</span><b>${money(dailyProfit)}</b></div>
+      <div class="stat"><span>Naplaćeno ovog meseca</span><b>${money(sumIncome(current))}</b></div>
+      <div class="stat"><span>Materijal ovog meseca</span><b>${money(sumCost(current))}</b></div>
+      <div class="stat"><span>Zarada ovog meseca</span><b class="money">${money(monthProfit)}</b></div>
+      <div class="stat"><span>Zarada ove godine</span><b>${money(yearProfit)}</b></div>
+      <div class="stat"><span>Ukupna evidentirana zarada</span><b>${money(allProfit)}</b></div>
+      <p class="hint">Zarada = naplaćena cena − evidentirani troškovi materijala. Prikaz obuhvata naloge za koje su unete finansije.</p>
+    </div>
+    <div class="card"><h2>Nalozi — unos finansija</h2><p class="muted">Izaberi nalog i unesi naplaćenu cenu i stvarne troškove materijala.</p>
+      ${jobsList.length?jobsList.map(j=>{const r=records.find(x=>x.job_id===j.id);return `<div class="listItem"><div class="main"><b>${esc(j.name)}</b><small>${esc(j.brand||"")} ${esc(j.model||"")} · ${esc(j.scheduled_date||j.created_at?.slice(0,10)||"")}</small>${r?`<span class="tag ok">UNETO · zarada ${money(Number(r.amount_charged)-financeMaterialTotal(r))}</span>`:`<span class="tag warn">NEMA UNOSA</span>`}</div><button class="btn small primary" onclick="cloudFinanceOpen('${j.id}')">${r?"Izmeni":"Unesi"}</button></div>`}).join(""):`<div class="empty">Još nema servisnih naloga.</div>`}
+    </div>
+  </div>`;
+}
+
+function cloudFinanceBack(){
+  state.financeJobId=null;
+  dashboard();
+  loadJobs();
+}
+
+function cloudFinanceOpen(jobId){
+  stopPoll();
+  const job=(state.jobs||[]).find(j=>j.id===jobId);
+  if(!job)return toast("Servisni nalog nije pronađen. Osveži listu.");
+  const existing=(state.finances||[]).find(r=>r.job_id===jobId)||{};
+  state.financeJobId=jobId;
+  const items=Array.isArray(existing.other_items)?existing.other_items:[];
+  document.getElementById("title").textContent="Finansije naloga";
+  document.getElementById("screen").innerHTML=`<div class="section">
+    <div class="row"><button class="btn" onclick="cloudFinance()">← Nazad na finansije</button></div>
+    <div class="card"><h2>${esc(job.name)}</h2><p class="muted">${esc(job.phone||"")} · ${esc(job.address||"")}</p><p>${esc(job.brand||"")} ${esc(job.model||"")}</p></div>
+    <div class="card"><h2>Prihod</h2>
+      <div class="field"><label>Datum izvedenog posla</label><input id="fin_date" type="date" value="${esc(existing.work_date||job.scheduled_date||new Date().toISOString().slice(0,10))}"></div>
+      <div class="field"><label>Koliko je naplaćeno mušteriji (RSD)</label><input id="fin_income" type="number" min="0" step="0.01" value="${esc(existing.amount_charged??"")}" oninput="cloudFinanceCalc()" placeholder="Npr. 18000"></div>
+    </div>
+    <div class="card"><h2>Materijal</h2><p class="hint">Unesi broj metara i cenu jednog metra. Helios sam računa ukupnu cenu svake stavke.</p>
+      ${[['Bakarne cevi','fin_copper_m','fin_copper_p','copper_meters','copper_price'],['Kablovi','fin_cable_m','fin_cable_p','cable_meters','cable_price'],['Kondenz crevo','fin_hose_m','fin_hose_p','hose_meters','hose_price']].map(([label,mid,pid,mf,pf])=>`<h3>${label}</h3><div class="two"><div class="field"><label>Broj metara</label><input id="${mid}" type="number" min="0" step="0.01" value="${esc(existing[mf]??"")}" oninput="cloudFinanceCalc()"></div><div class="field"><label>Cena po metru (RSD)</label><input id="${pid}" type="number" min="0" step="0.01" value="${esc(existing[pf]??"")}" oninput="cloudFinanceCalc()"></div></div>`).join("")}
+    </div>
+    <div class="card"><div class="split"><h2>Ostali materijal</h2><button class="btn small" onclick="cloudFinanceAddExtra()">+ Dodaj stavku</button></div><div id="fin_extras">${financeItemsHTML(items)}</div></div>
+    <div class="card"><h2>Obračun</h2>
+      <div class="stat"><span>Bakarne cevi</span><b id="fin_copper_total">0,00 RSD</b></div>
+      <div class="stat"><span>Kablovi</span><b id="fin_cable_total">0,00 RSD</b></div>
+      <div class="stat"><span>Kondenz crevo</span><b id="fin_hose_total">0,00 RSD</b></div>
+      <div class="stat"><span>Ostali materijal</span><b id="fin_extra_total">0,00 RSD</b></div>
+      <div class="stat"><span>Ukupan trošak materijala</span><b id="fin_material_total" class="money">0,00 RSD</b></div>
+      <div class="stat"><span>Naplaćeno</span><b id="fin_income_total">0,00 RSD</b></div>
+      <div class="stat"><span>ZARADA OD POSLA</span><b id="fin_profit" class="money">0,00 RSD</b></div>
+      <p class="hint">Ovo je zarada nakon oduzimanja unetog materijala. Ako imaš dodatne troškove (gorivo, parking, pomoćni radnik), možemo ih dodati kao posebne stavke.</p>
+    </div>
+    <div class="card"><div class="field"><label>Napomena</label><textarea id="fin_note" placeholder="Dodatne napomene">${esc(existing.note||"")}</textarea></div><button class="btn primary" onclick="cloudFinanceSave()">💾 Sačuvaj finansije</button></div>
+  </div>`;
+  cloudFinanceCalc();
+}
+
+function cloudFinanceAddExtra(){
+  const el=document.getElementById("fin_extras");
+  if(!el)return;
+  el.insertAdjacentHTML("beforeend",financeItemsHTML([{name:"",qty:"",price:""}]));
+  cloudFinanceCalc();
+}
+
+function cloudFinanceRemoveExtra(btn){
+  btn.closest("[data-extra-row]")?.remove();
+  cloudFinanceCalc();
+}
+
+function cloudFinanceReadExtras(){
+  return [...document.querySelectorAll("#fin_extras [data-extra-row]")].map(row=>({
+    name:row.querySelector("[data-extra-name]")?.value.trim()||"",
+    qty:Number(row.querySelector("[data-extra-qty]")?.value)||0,
+    price:Number(row.querySelector("[data-extra-price]")?.value)||0
+  })).filter(x=>x.name||x.qty||x.price);
+}
+
+function cloudFinanceCalc(){
+  const val=id=>Number(document.getElementById(id)?.value)||0;
+  const copper=val("fin_copper_m")*val("fin_copper_p");
+  const cable=val("fin_cable_m")*val("fin_cable_p");
+  const hose=val("fin_hose_m")*val("fin_hose_p");
+  const extra=cloudFinanceReadExtras().reduce((s,x)=>s+x.qty*x.price,0);
+  const cost=copper+cable+hose+extra;
+  const income=val("fin_income");
+  const fmt=n=>money(n);
+  for(const [id,n] of [["fin_copper_total",copper],["fin_cable_total",cable],["fin_hose_total",hose],["fin_extra_total",extra],["fin_material_total",cost],["fin_income_total",income],["fin_profit",income-cost]]){
+    const el=document.getElementById(id);if(el)el.textContent=fmt(n);
+  }
+}
+
+async function cloudFinanceSave(){
+  try{
+    const jobId=state.financeJobId;
+    if(!jobId)throw Error("Nije izabran servisni nalog");
+    const val=id=>Number(document.getElementById(id)?.value)||0;
+    const payload={
+      job_id:jobId,
+      team_code:team(),
+      created_by:state.auth?.user?.id||null,
+      work_date:document.getElementById("fin_date").value||new Date().toISOString().slice(0,10),
+      amount_charged:val("fin_income"),
+      copper_meters:val("fin_copper_m"),copper_price:val("fin_copper_p"),
+      cable_meters:val("fin_cable_m"),cable_price:val("fin_cable_p"),
+      hose_meters:val("fin_hose_m"),hose_price:val("fin_hose_p"),
+      other_items:cloudFinanceReadExtras(),
+      note:document.getElementById("fin_note").value.trim(),
+      updated_at:new Date().toISOString()
+    };
+    if(payload.amount_charged<0)throw Error("Naplaćena cena ne može biti negativna");
+    await api("/rest/v1/service_finances?on_conflict=job_id",{
+      method:"POST",
+      headers:{Prefer:"resolution=merge-duplicates,return=representation"},
+      body:JSON.stringify(payload)
+    });
+    toast("Finansije su sačuvane!");
+    state.financeJobId=null;
+    cloudFinance();
+  }catch(e){toast("Čuvanje finansija nije uspelo: "+e.message);}
 }
 
 /* UČITAVANJE NALOGA */
@@ -1230,5 +1411,12 @@ window.cloudRole=cloudRole;
 window.cloudRefresh=cloudRefresh;
 window.cloudLogout=cloudLogout;
 window.cloudNotify=cloudNotify;
+window.cloudFinance=cloudFinance;
+window.cloudFinanceBack=cloudFinanceBack;
+window.cloudFinanceOpen=cloudFinanceOpen;
+window.cloudFinanceAddExtra=cloudFinanceAddExtra;
+window.cloudFinanceRemoveExtra=cloudFinanceRemoveExtra;
+window.cloudFinanceCalc=cloudFinanceCalc;
+window.cloudFinanceSave=cloudFinanceSave;
 
 })();
