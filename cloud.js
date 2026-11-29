@@ -630,10 +630,8 @@ function financeItemsHTML(items){
 
 function cloudFinance(){
   stopPoll();
-  financeRows().then(rows=>{
-    state.finances=rows||[];
-    drawFinance();
-  }).catch(e=>toast("Finansije: "+e.message));
+  if(typeof window.go==="function"){ window.go("finances"); return; }
+  toast("Finansije: lokalna baza nije spremna. Osveži aplikaciju.");
 }
 
 function drawFinance(){

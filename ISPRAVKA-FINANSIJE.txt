@@ -1,0 +1,16 @@
+HELIOS — ISPRAVKA FINANSIJA (29.11.2026)
+
+Ova verzija povezuje ekran Finansije sa postojećom lokalnom IndexedDB bazom:
+helios_bobby_complete_v2 / store records.
+
+Finansije prikazuju postojeće zapise tipa 'servis' i 'montaza', uključujući ranije uvezene WhatsApp naloge.
+Unos finansija se čuva u polju finance unutar postojećeg zapisa. Ne briše se niti prepisuje postojeća istorija, fotografije, servisi ili popravke.
+
+Izmena:
+- app.js: lokalni ekran Finansije, pregled zarade, unos metara i cene po metru, ostali materijal i čuvanje uz postojeći nalog.
+- cloud.js: dugme Finansije iz Ana ↔ Bobi otvara lokalni ekran Finansije.
+- sw.js: podignuta verzija cache-a na helios-pages-v8 da bi se nova aplikacija učitala.
+
+Push handleri i slanje obaveštenja nisu uklanjani niti menjani u ovoj ispravci.
+Ne brišite podatke pregledača, IndexedDB, localStorage ili Supabase tabele.
+Ova verzija ne traži ponovni uvoz WhatsApp podataka.
