@@ -648,6 +648,99 @@ function calendarStatus(s){
   return labels[s]||"ZAKAZANO";
 }
 
+function calendarOpenJob(id){
+  const j=(state.jobs||[]).find(x=>x.id===id);
+  if(!j)return;
+
+  const date=j.scheduled_date
+    ? new Date(j.scheduled_date+"T12:00:00").toLocaleDateString("sr-RS",{weekday:"long",day:"2-digit",month:"2-digit",year:"numeric"})
+    : "Datum nije određen";
+
+  const time=j.scheduled_time
+    ? String(j.scheduled_time).slice(0,5)
+    : "Vreme nije određeno";
+
+  const status=calendarStatus(j.status);
+
+  openModal(
+    "Servisni nalog",
+    `<div class="section" style="padding:0">
+      <div class="card" style="margin:0">
+        <div class="split">
+          <div>
+            <h3 style="margin:0">${esc(j.name||"Bez imena")}</h3>
+            <small>${esc(j.phone||"")}</small>
+          </div>
+          ${statusTag(j.status)}
+        </div>
+
+        <p><b>📅 ${esc(date)}</b><br>🕒 <b>${esc(time)}</b></p>
+
+        ${j.address?`<p>📍 ${esc(j.address)}</p>`:""}
+        ${j.maps_url?`<p><a class="btn small" href="${esc(j.maps_url)}" target="_blank" rel="noopener">🗺️ Otvori lokaciju</a></p>`:""}
+
+        ${j.brand||j.model?`<p><b>Klima:</b> ${esc(j.brand||"")} ${esc(j.model||"")}</p>`:""}
+        ${j.symptom?`<p><b>Problem:</b><br>${esc(j.symptom)}</p>`:""}
+        ${j.note?`<p class="muted"><b>Napomena:</b><br>${esc(j.note)}</p>`:""}
+
+        <div class="row" style="margin-top:12px">
+          ${state.role==="bobi"?`
+            <button class="btn" onclick="cloudStatus('${j.id}','preuzeto');closeModal()">Preuzeto</button>
+            <button class="btn" onclick="cloudStatus('${j.id}','teren');closeModal()">Na terenu</button>
+            <button class="btn primary" onclick="cloudStatus('${j.id}','zavrseno');closeModal()">Završeno</button>
+            <button class="btn" onclick="cloudImport('${j.id}');closeModal()">Dodaj u Korisnike</button>
+          `:`
+            <button class="btn" onclick="cloudStatus('${j.id}','zakazano');closeModal()">Zakazano</button>
+            <button class="btn" onclick="cloudStatus('${j.id}','otkazano');closeModal()">Otkaži</button>
+          `}
+          <button class="btn" onclick="cloudFinanceOpen('${j.id}');closeModal()">💰 Finansije</button>
+        </div>
+      </div>
+    </div>`
+  );
+}
+
+function calendarOpenDay(dateKey){
+  const items=(state.jobs||[])
+    .filter(j=>j.scheduled_date===dateKey && j.status!=="otkazano")
+    .sort((a,b)=>
+      (a.scheduled_time||"99:99").localeCompare(b.scheduled_time||"99:99") ||
+      (a.name||"").localeCompare(b.name||"","sr")
+    );
+
+  const date=new Date(dateKey+"T12:00:00");
+  const title=date.toLocaleDateString("sr-RS",{
+    weekday:"long",
+    day:"2-digit",
+    month:"long",
+    year:"numeric"
+  });
+
+  openModal(
+    "Spisak servisa — "+title,
+    `<div class="section" style="padding:0">
+      <div class="card" style="margin:0">
+        <div class="tag" style="display:inline-block;margin-bottom:10px">
+          ${items.length} ${items.length===1?"servis":"servisa"}
+        </div>
+
+        ${items.length ? items.map(j=>`
+          <button class="card" style="display:block;width:100%;text-align:left;cursor:pointer;margin:8px 0;padding:12px" onclick="calendarOpenJob('${j.id}')">
+            <div class="split">
+              <div>
+                <b>${j.scheduled_time?`🕒 ${esc(String(j.scheduled_time).slice(0,5))} · `:"🕒 Vreme nije određeno · "}${esc(j.name||"Bez imena")}</b>
+                <small style="display:block">${esc(j.phone||"")}</small>
+                ${j.address?`<small style="display:block">📍 ${esc(j.address)}</small>`:""}
+              </div>
+              ${statusTag(j.status)}
+            </div>
+          </button>
+        `).join("") : `<p class="muted">Nema zakazanih servisa za ovaj dan.</p>`}
+      </div>
+    </div>`
+  );
+}
+
 function drawCalendar(){
   const root=document.getElementById("cloudCalendar");
   if(!root)return;
@@ -663,16 +756,19 @@ function drawCalendar(){
     const key=calendarDateKey(date);
     const items=jobs.filter(j=>j.scheduled_date===key).sort((a,b)=>(a.scheduled_time||"99:99").localeCompare(b.scheduled_time||"99:99")||(a.name||"").localeCompare(b.name||"","sr"));
     return `<div class="card" style="margin:0;min-width:190px;${key===today?"border:2px solid var(--primary,#25865b);":""}">
-      <div class="split"><b>${label}</b><span class="tag ${key===today?"ok":""}">${date.getDate()}.${date.getMonth()+1}.</span></div>
+      <div class="split">
+        <button class="btn small" style="font-weight:700" onclick="calendarOpenDay('${key}')">${label}</button>
+        <span class="tag ${key===today?"ok":""}">${date.getDate()}.${date.getMonth()+1}.</span>
+      </div>
       <div class="tag" style="display:inline-block;margin-top:6px">${items.length} ${items.length===1?"posao":"poslova"}</div>
-      ${items.length?items.map(j=>`<div style="border-top:1px solid var(--border,#ddd);padding-top:9px;margin-top:9px">
+      ${items.length?items.map(j=>`<button style="display:block;width:100%;text-align:left;background:transparent;border:0;border-top:1px solid var(--border,#ddd);padding:9px 0 0;margin-top:9px;cursor:pointer" onclick="calendarOpenJob('${j.id}')">
         <b>${j.scheduled_time?`🕒 ${esc(String(j.scheduled_time).slice(0,5))} · `:"🕒 Vreme nije određeno · "}${esc(j.name||"Bez imena")}</b>
         <small style="display:block">${esc(j.brand||"")} ${esc(j.model||"")}</small>
         <small style="display:block">${esc(j.phone||"")}</small>
         ${j.address?`<small style="display:block">📍 ${esc(j.address)}</small>`:""}
-        ${j.maps_url?`<small style="display:block"><a href="${esc(j.maps_url)}" target="_blank" rel="noopener">Otvori lokaciju u Maps</a></small>`:""}
+        ${j.maps_url?`<small style="display:block">🗺️ Lokacija dostupna</small>`:""}
         <span class="tag ${j.status==="zavrseno"?"ok":j.status==="zakazano"?"warn":""}">${calendarStatus(j.status)}</span>
-      </div>`).join(""):`<p class="muted" style="margin:10px 0 0">Nema termina</p>`}
+      </button>`).join(""):`<p class="muted" style="margin:10px 0 0">Nema termina</p>`}
     </div>`;
   }).join("");
   root.innerHTML=`<div class="card">
@@ -1488,6 +1584,8 @@ window.cloudPhoto=cloudPhoto;
 window.cloudStatus=cloudStatus;
 window.calendarShift=calendarShift;
 window.calendarCurrent=calendarCurrent;
+window.calendarOpenDay=calendarOpenDay;
+window.calendarOpenJob=calendarOpenJob;
 window.cloudImport=cloudImport;
 window.cloudRole=cloudRole;
 window.cloudRefresh=cloudRefresh;
