@@ -826,13 +826,17 @@ async function guaranteesLoad(){
 
 async function guaranteesOpen(){
   try{
+    // Osvezi servisne naloge direktno iz Supabase-a pre prikaza padajuce liste.
+    // Tako lista ne zavisi od toga da li je planer/dashboard prethodno ucitao state.jobs.
+    const freshJobs=await jobs();
+    state.jobs=Array.isArray(freshJobs)?freshJobs:[];
     const rows=await guaranteesLoad();
-    const jobs=state.jobs||[];
+    const jobsList=state.jobs;
     openModal("Garancije i reklamacije",`
       <div class="card">
         <h3 style="margin-top:0">➕ Nova garancija</h3>
         <div class="grid2">
-          <div class="field"><label>Servis</label><select id="g_job">${jobs.map(j=>`<option value="${esc(j.id)}">${esc(j.scheduled_date||"")} — ${esc(j.name||"")} — ${esc(j.brand||"")} ${esc(j.model||"")}</option>`).join("")}</select></div>
+          <div class="field"><label>Servis</label><select id="g_job">${jobsList.map(j=>`<option value="${esc(j.id)}">${esc(j.scheduled_date||"")} — ${esc(j.name||"")} — ${esc(j.brand||"")} ${esc(j.model||"")}</option>`).join("")}</select></div>
           <div class="field"><label>Početak garancije</label><input id="g_start" type="date" value="${calendarDateKey(new Date())}"></div>
           <div class="field"><label>Garantni rok (meseci)</label><input id="g_months" type="number" min="0" value="12"></div>
           <div class="field"><label>Status reklamacije</label><select id="g_complaint_status"><option value="nema">Nema reklamacije</option><option value="otvorena">Otvorena</option><option value="u_resavanju">U rešavanju</option><option value="resena">Rešena</option></select></div>
@@ -842,7 +846,7 @@ async function guaranteesOpen(){
       </div>
       <div class="card" style="margin-top:12px">
         <h3 style="margin-top:0">Pregled garancija</h3>
-        ${rows.length?`<div class="cloudList">${rows.map(r=>{const j=jobs.find(x=>x.id===r.job_id)||{};const st=guaranteeStatus(r.expiry_date);return `<div class="card"><div class="split"><b>${esc(j.name||"Nepoznata mušterija")}</b><span class="tag ${st.cls}">${st.text}</span></div><small>${esc(j.brand||"")} ${esc(j.model||"")} · ${esc(j.address||"")}</small><div style="margin-top:8px"><b>Garancija:</b> ${esc(r.start_date||"")} → ${esc(r.expiry_date||"")}</div><div><b>Reklamacija:</b> ${esc(r.complaint_status||"nema")}</div>${r.note?`<div class="muted" style="margin-top:6px">${esc(r.note)}</div>`:""}</div>`}).join("")}</div>`:`<div class="empty">Nema evidentiranih garancija.</div>`}
+        ${rows.length?`<div class="cloudList">${rows.map(r=>{const j=jobsList.find(x=>x.id===r.job_id)||{};const st=guaranteeStatus(r.expiry_date);return `<div class="card"><div class="split"><b>${esc(j.name||"Nepoznata mušterija")}</b><span class="tag ${st.cls}">${st.text}</span></div><small>${esc(j.brand||"")} ${esc(j.model||"")} · ${esc(j.address||"")}</small><div style="margin-top:8px"><b>Garancija:</b> ${esc(r.start_date||"")} → ${esc(r.expiry_date||"")}</div><div><b>Reklamacija:</b> ${esc(r.complaint_status||"nema")}</div>${r.note?`<div class="muted" style="margin-top:6px">${esc(r.note)}</div>`:""}</div>`}).join("")}</div>`:`<div class="empty">Nema evidentiranih garancija.</div>`}
       </div>
     `);
   }catch(e){toast("Garancije nije moguće učitati: "+e.message)}
