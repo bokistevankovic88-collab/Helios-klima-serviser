@@ -13,6 +13,7 @@ const state={
   role:localStorage.getItem(ROLE_KEY)||"bobi",
   jobs:[],
   finances:[],
+  operatingExpenses:[],
   financeJobId:null,
   calendarOffset:0,
   recoveryToken:null
@@ -255,6 +256,12 @@ async function financeRows(){
   const t=team();
   if(!t)throw Error("Nedostaje tim kod");
   return api(`/rest/v1/service_finances?team_code=${encodeURIComponent("eq."+t)}&order=work_date.desc,created_at.desc&limit=500`);
+}
+
+async function operatingExpenseRows(){
+  const t=team();
+  if(!t)throw Error("Nedostaje tim kod");
+  return api(`/rest/v1/business_expenses?team_code=${encodeURIComponent("eq."+t)}&order=expense_date.desc,created_at.desc&limit=1000`);
 }
 
 async function createJob(j){
@@ -936,41 +943,59 @@ function financeItemsHTML(items){
   </div>`).join("");
 }
 
-function cloudFinance(){
+async function cloudFinance(){
   stopPoll();
-  if(typeof window.go==="function"){ window.go("finances"); return; }
-  toast("Finansije: lokalna baza nije spremna. Osveži aplikaciju.");
+  try{
+    if(!configured()){setup();return;}
+    if(!state.auth){authScreen();return;}
+    const [j,f,e]=await Promise.all([jobs(),financeRows(),operatingExpenseRows()]);
+    state.jobs=j||[];state.finances=f||[];state.operatingExpenses=e||[];
+    drawFinance();
+  }catch(e){toast("Otvaranje Finansija PRO nije uspelo: "+e.message)}
+}
+
+function businessExpenseOpen(){
+  const d=new Date().toISOString().slice(0,10);
+  document.getElementById("title").textContent="Novi poslovni trošak";
+  document.getElementById("screen").innerHTML=`<div class="section"><div class="row"><button class="btn" onclick="cloudFinance()">← Nazad na finansije</button></div><div class="card"><h2>Unos opšteg troška</h2><div class="field"><label>Datum</label><input id="be_date" type="date" value="${d}"></div><div class="field"><label>Kategorija</label><select id="be_category"><option>Gorivo</option><option>Alat i oprema</option><option>Parking i putarina</option><option>Telefon i internet</option><option>Zakup i računi</option><option>Marketing</option><option>Pomoćni radnik</option><option>Ostalo</option></select></div><div class="field"><label>Opis troška</label><input id="be_description" placeholder="Npr. gorivo za dnevne obilaske"></div><div class="field"><label>Iznos (RSD)</label><input id="be_amount" type="number" min="0.01" step="0.01" placeholder="0,00"></div><div class="field"><label>Napomena (opciono)</label><textarea id="be_note"></textarea></div><button class="btn primary" onclick="businessExpenseSave()">💾 Sačuvaj trošak</button></div></div>`;
+}
+
+async function businessExpenseSave(){
+  try{
+    const amount=Number(document.getElementById("be_amount")?.value)||0;
+    if(amount<=0)throw Error("Unesi iznos veći od nule");
+    const payload={team_code:team(),created_by:state.auth?.user?.id||null,expense_date:document.getElementById("be_date").value||new Date().toISOString().slice(0,10),category:document.getElementById("be_category").value,description:document.getElementById("be_description").value.trim(),amount,note:document.getElementById("be_note").value.trim()};
+    await api("/rest/v1/business_expenses",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(payload)});
+    toast("Poslovni trošak je sačuvan i sinhronizovan.");cloudFinance();
+  }catch(e){toast("Čuvanje troška nije uspelo: "+e.message)}
 }
 
 function drawFinance(){
-  const jobsList=state.jobs||[];
-  const records=state.finances||[];
-  const today=new Date();
-  const monthKey=today.getFullYear()+"-"+String(today.getMonth()+1).padStart(2,"0");
-  const todayKey=today.toISOString().slice(0,10);
-  const yearKey=String(today.getFullYear());
-  const daily=records.filter(r=>(r.work_date||"")===todayKey);
-  const current=records.filter(r=>(r.work_date||"").slice(0,7)===monthKey);
-  const yearly=records.filter(r=>(r.work_date||"").slice(0,4)===yearKey);
-  const sumIncome=a=>a.reduce((s,r)=>s+(Number(r.amount_charged)||0),0);
-  const sumCost=a=>a.reduce((s,r)=>s+financeMaterialTotal(r),0);
-  const dailyProfit=sumIncome(daily)-sumCost(daily);
-  const monthProfit=sumIncome(current)-sumCost(current);
-  const yearProfit=sumIncome(yearly)-sumCost(yearly);
-  const allProfit=sumIncome(records)-sumCost(records);
-  document.getElementById("title").textContent="Helios — Finansije";
+  const jobsList=state.jobs||[],records=state.finances||[],expenses=state.operatingExpenses||[];
+  const today=new Date(),monthKey=today.getFullYear()+"-"+String(today.getMonth()+1).padStart(2,"0"),todayKey=today.toISOString().slice(0,10),yearKey=String(today.getFullYear());
+  const inPeriod=(r,k,n)=>String(r.work_date||r.expense_date||"").slice(0,n)===k;
+  const daily=records.filter(r=>r.work_date===todayKey),current=records.filter(r=>inPeriod(r,monthKey,7)),yearly=records.filter(r=>inPeriod(r,yearKey,4));
+  const expDaily=expenses.filter(r=>r.expense_date===todayKey),expMonth=expenses.filter(r=>r.expense_date?.slice(0,7)===monthKey),expYear=expenses.filter(r=>r.expense_date?.slice(0,4)===yearKey);
+  const sumIncome=a=>a.reduce((s,r)=>s+(Number(r.amount_charged)||0),0),sumCost=a=>a.reduce((s,r)=>s+financeMaterialTotal(r),0),sumExpense=a=>a.reduce((s,r)=>s+(Number(r.amount)||0),0);
+  const net=a=>sumIncome(a)-sumCost(a);
+  const dailyProfit=net(daily)-sumExpense(expDaily),monthProfit=net(current)-sumExpense(expMonth),yearProfit=net(yearly)-sumExpense(expYear),allProfit=net(records)-sumExpense(expenses);
+  document.getElementById("title").textContent="Helios — Finansije PRO";
   document.getElementById("screen").innerHTML=`<div class="section">
-    <div class="row"><button class="btn" onclick="cloudFinanceBack()">← Nazad</button><button class="btn" onclick="cloudFinance()">↻ Osveži</button></div>
-    <div class="card"><h2>Pregled zarade</h2>
-      <div class="stat"><span>Današnja zarada</span><b>${money(dailyProfit)}</b></div>
-      <div class="stat"><span>Naplaćeno ovog meseca</span><b>${money(sumIncome(current))}</b></div>
+    <div class="row"><button class="btn" onclick="cloudFinanceBack()">← Nazad</button><button class="btn" onclick="cloudFinance()">↻ Osveži</button><button class="btn primary" onclick="businessExpenseOpen()">＋ Opšti trošak</button></div>
+    <div class="card"><h2>Pregled poslovanja</h2>
+      <div class="stat"><span>Današnja čista zarada</span><b>${money(dailyProfit)}</b></div>
+      <div class="stat"><span>Prihod ovog meseca</span><b>${money(sumIncome(current))}</b></div>
       <div class="stat"><span>Materijal ovog meseca</span><b>${money(sumCost(current))}</b></div>
-      <div class="stat"><span>Zarada ovog meseca</span><b class="money">${money(monthProfit)}</b></div>
-      <div class="stat"><span>Zarada ove godine</span><b>${money(yearProfit)}</b></div>
-      <div class="stat"><span>Ukupna evidentirana zarada</span><b>${money(allProfit)}</b></div>
-      <p class="hint">Zarada = naplaćena cena − evidentirani troškovi materijala. Prikaz obuhvata naloge za koje su unete finansije.</p>
+      <div class="stat"><span>Opšti troškovi ovog meseca</span><b>${money(sumExpense(expMonth))}</b></div>
+      <div class="stat"><span>Čista zarada ovog meseca</span><b class="money">${money(monthProfit)}</b></div>
+      <div class="stat"><span>Čista zarada ove godine</span><b>${money(yearProfit)}</b></div>
+      <div class="stat"><span>Ukupna evidentirana čista zarada</span><b>${money(allProfit)}</b></div>
+      <p class="hint">Čista zarada = naplaćeno − materijal po poslovima − opšti poslovni troškovi. Obračun uključuje samo evidentirane finansije.</p>
     </div>
-    <div class="card"><h2>Nalozi — unos finansija</h2><p class="muted">Izaberi nalog i unesi naplaćenu cenu i stvarne troškove materijala.</p>
+    <div class="card"><div class="split"><h2>Opšti poslovni troškovi</h2><button class="btn small primary" onclick="businessExpenseOpen()">＋ Dodaj</button></div>
+      ${expenses.length?expenses.slice(0,30).map(e=>`<div class="listItem"><div class="main"><b>${esc(e.category||"Trošak")} · ${money(e.amount)}</b><small>${esc(e.expense_date||"")} · ${esc(e.description||"")} ${e.note?" · "+esc(e.note):""}</small></div></div>`).join(""):`<div class="empty">Još nema unetih opštih troškova.</div>`}
+    </div>
+    <div class="card"><h2>Nalozi — unos finansija</h2><p class="muted">Unesi naplaćenu cenu i stvarne troškove materijala za svaki posao.</p>
       ${jobsList.length?jobsList.map(j=>{const r=records.find(x=>x.job_id===j.id);return `<div class="listItem"><div class="main"><b>${esc(j.name)}</b><small>${esc(j.brand||"")} ${esc(j.model||"")} · ${esc(j.scheduled_date||j.created_at?.slice(0,10)||"")}</small>${r?`<span class="tag ok">UNETO · zarada ${money(Number(r.amount_charged)-financeMaterialTotal(r))}</span>`:`<span class="tag warn">NEMA UNOSA</span>`}</div><button class="btn small primary" onclick="cloudFinanceOpen('${j.id}')">${r?"Izmeni":"Unesi"}</button></div>`}).join(""):`<div class="empty">Još nema servisnih naloga.</div>`}
     </div>
   </div>`;
@@ -1722,6 +1747,8 @@ window.cloudRefresh=cloudRefresh;
 window.cloudLogout=cloudLogout;
 window.cloudNotify=cloudNotify;
 window.cloudFinance=cloudFinance;
+window.businessExpenseOpen=businessExpenseOpen;
+window.businessExpenseSave=businessExpenseSave;
 window.cloudFinanceBack=cloudFinanceBack;
 window.cloudFinanceOpen=cloudFinanceOpen;
 window.cloudFinanceAddExtra=cloudFinanceAddExtra;
