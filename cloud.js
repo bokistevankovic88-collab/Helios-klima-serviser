@@ -421,6 +421,7 @@ function dashboard(){
 
       <div class="row">
         <button class="btn" onclick="cloudFinance()">💰 Finansije</button>
+        <button class="btn" onclick="guaranteesOpen()">🛡️ Garancije / reklamacije</button>
         <button class="btn ${isAna?"primary":""}" onclick="cloudRole('ana')">Ana</button>
         <button class="btn ${!isAna?"primary":""}" onclick="cloudRole('bobi')">Bobi</button>
         <button class="btn" onclick="cloudRefresh()">↻ Osveži</button>
@@ -796,6 +797,70 @@ function plannerTodayList(){
   const today=calendarDateKey(new Date());
   const a=(state.jobs||[]).filter(j=>j.scheduled_date===today&&j.status!=="otkazano").sort((x,y)=>(x.scheduled_time||"99:99").localeCompare(y.scheduled_time||"99:99"));
   openModal("Današnji servisi",a.length?`<div class="cloudList">${a.map((j,i)=>`<div class="card"><div class="split"><b>${i+1}. ${esc(j.scheduled_time?String(j.scheduled_time).slice(0,5):"Bez vremena")} — ${esc(j.name)}</b>${statusTag(j.status)}</div><small>${esc(j.phone||"")} · ${esc(j.address||"")}</small><div class="row" style="margin-top:10px"><button class="btn" onclick="serviceReportOpen('${j.id}')">📝 Zapisnik</button>${j.maps_url?`<a class="btn" href="${esc(j.maps_url)}" target="_blank" rel="noopener">🗺️ Navigacija</a>`:""}</div></div>`).join("")}</div>`:`<div class="empty">Danas nema zakazanih servisa.</div>`);
+}
+
+
+/* GARANCIJE I REKLAMACIJE */
+
+function guaranteeStatus(expiry){
+  if(!expiry)return {text:"Bez roka",cls:""};
+  const d=new Date(expiry+"T23:59:59");
+  const now=new Date();
+  if(d<now)return {text:"Istekla",cls:""};
+  const days=Math.ceil((d-now)/86400000);
+  if(days<=30)return {text:"Ističe za "+days+" dana",cls:"warn"};
+  return {text:"Aktivna",cls:"ok"};
+}
+
+function guaranteeExpiry(start,months){
+  if(!start||!Number(months))return "";
+  const d=new Date(start+"T12:00:00");
+  d.setMonth(d.getMonth()+Number(months));
+  d.setDate(d.getDate()-1);
+  return calendarDateKey(d);
+}
+
+async function guaranteesLoad(){
+  return await api(`/rest/v1/service_guarantees?team_code=eq.${encodeURIComponent(team())}&select=*&order=expiry_date.asc`);
+}
+
+async function guaranteesOpen(){
+  try{
+    const rows=await guaranteesLoad();
+    const jobs=state.jobs||[];
+    openModal("Garancije i reklamacije",`
+      <div class="card">
+        <h3 style="margin-top:0">➕ Nova garancija</h3>
+        <div class="grid2">
+          <div class="field"><label>Servis</label><select id="g_job">${jobs.map(j=>`<option value="${esc(j.id)}">${esc(j.scheduled_date||"")} — ${esc(j.name||"")} — ${esc(j.brand||"")} ${esc(j.model||"")}</option>`).join("")}</select></div>
+          <div class="field"><label>Početak garancije</label><input id="g_start" type="date" value="${calendarDateKey(new Date())}"></div>
+          <div class="field"><label>Garantni rok (meseci)</label><input id="g_months" type="number" min="0" value="12"></div>
+          <div class="field"><label>Status reklamacije</label><select id="g_complaint_status"><option value="nema">Nema reklamacije</option><option value="otvorena">Otvorena</option><option value="u_resavanju">U rešavanju</option><option value="resena">Rešena</option></select></div>
+        </div>
+        <div class="field"><label>Napomena / reklamacija</label><textarea id="g_note" rows="3" placeholder="Opis reklamacije, dogovor, deo koji je ugrađen..."></textarea></div>
+        <button class="btn primary" onclick="guaranteeSave()">💾 Sačuvaj garanciju</button>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <h3 style="margin-top:0">Pregled garancija</h3>
+        ${rows.length?`<div class="cloudList">${rows.map(r=>{const j=jobs.find(x=>x.id===r.job_id)||{};const st=guaranteeStatus(r.expiry_date);return `<div class="card"><div class="split"><b>${esc(j.name||"Nepoznata mušterija")}</b><span class="tag ${st.cls}">${st.text}</span></div><small>${esc(j.brand||"")} ${esc(j.model||"")} · ${esc(j.address||"")}</small><div style="margin-top:8px"><b>Garancija:</b> ${esc(r.start_date||"")} → ${esc(r.expiry_date||"")}</div><div><b>Reklamacija:</b> ${esc(r.complaint_status||"nema")}</div>${r.note?`<div class="muted" style="margin-top:6px">${esc(r.note)}</div>`:""}</div>`}).join("")}</div>`:`<div class="empty">Nema evidentiranih garancija.</div>`}
+      </div>
+    `);
+  }catch(e){toast("Garancije nije moguće učitati: "+e.message)}
+}
+
+async function guaranteeSave(){
+  try{
+    const jobId=document.getElementById("g_job")?.value;
+    const start=document.getElementById("g_start")?.value;
+    const months=Number(document.getElementById("g_months")?.value||0);
+    const complaintStatus=document.getElementById("g_complaint_status")?.value||"nema";
+    const note=document.getElementById("g_note")?.value.trim()||"";
+    if(!jobId)return toast("Izaberi servis");
+    const expiry=guaranteeExpiry(start,months);
+    await api("/rest/v1/service_guarantees?on_conflict=job_id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=representation"},body:JSON.stringify({job_id:jobId,team_code:team(),start_date:start||null,warranty_months:months,expiry_date:expiry||null,complaint_status:complaintStatus,note,updated_at:new Date().toISOString()})});
+    toast("Garancija je sačuvana");
+    guaranteesOpen();
+  }catch(e){toast("Čuvanje garancije nije uspelo: "+e.message)}
 }
 
 /* FINANSIJE MONTAŽA I SERVISA */
@@ -1621,5 +1686,7 @@ window.clearServiceSignature=clearServiceSignature;
 window.serviceReportSave=serviceReportSave;
 window.serviceReportPrint=serviceReportPrint;
 window.plannerTodayList=plannerTodayList;
+window.guaranteesOpen=guaranteesOpen;
+window.guaranteeSave=guaranteeSave;
 
 })();
