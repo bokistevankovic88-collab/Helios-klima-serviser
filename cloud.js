@@ -14,6 +14,7 @@ const state={
   jobs:[],
   finances:[],
   operatingExpenses:[],
+  jobPayments:[],
   financeJobId:null,
   calendarOffset:0,
   recoveryToken:null
@@ -262,6 +263,12 @@ async function operatingExpenseRows(){
   const t=team();
   if(!t)throw Error("Nedostaje tim kod");
   return api(`/rest/v1/business_expenses?team_code=${encodeURIComponent("eq."+t)}&order=expense_date.desc,created_at.desc&limit=1000`);
+}
+
+async function jobPaymentRows(jobId){
+  const t=team();
+  if(!t)throw Error("Nedostaje tim kod");
+  return api(`/rest/v1/service_payments?job_id=eq.${encodeURIComponent(jobId)}&team_code=eq.${encodeURIComponent(t)}&order=payment_date.desc,created_at.desc&limit=200`);
 }
 
 async function createJob(j){
@@ -949,7 +956,7 @@ async function cloudFinance(){
     if(!configured()){setup();return;}
     if(!state.auth){authScreen();return;}
     const [j,f,e]=await Promise.all([jobs(),financeRows(),operatingExpenseRows()]);
-    state.jobs=j||[];state.finances=f||[];state.operatingExpenses=e||[];
+    state.jobs=j||[];state.finances=f||[];state.operatingExpenses=e||[];state.jobPayments=[];
     drawFinance();
   }catch(e){toast("Otvaranje Finansija PRO nije uspelo: "+e.message)}
 }
@@ -970,6 +977,20 @@ async function businessExpenseSave(){
   }catch(e){toast("Čuvanje troška nije uspelo: "+e.message)}
 }
 
+function financeBalance(record){
+  const total=Number(record?.amount_charged)||0;
+  const paid=Math.min(total,Number(record?.amount_paid)||0);
+  return Math.max(0,total-paid);
+}
+
+function financePaymentStatus(record){
+  const total=Number(record?.amount_charged)||0,paid=Math.min(total,Number(record?.amount_paid)||0);
+  if(total<=0)return "NEMA CENE";
+  if(paid<=0)return "NIJE PLAĆENO";
+  if(paid+0.005>=total)return "PLAĆENO";
+  return "DELIMIČNO PLAĆENO";
+}
+
 function drawFinance(){
   const jobsList=state.jobs||[],records=state.finances||[],expenses=state.operatingExpenses||[];
   const today=new Date(),monthKey=today.getFullYear()+"-"+String(today.getMonth()+1).padStart(2,"0"),todayKey=today.toISOString().slice(0,10),yearKey=String(today.getFullYear());
@@ -978,6 +999,7 @@ function drawFinance(){
   const expDaily=expenses.filter(r=>r.expense_date===todayKey),expMonth=expenses.filter(r=>r.expense_date?.slice(0,7)===monthKey),expYear=expenses.filter(r=>r.expense_date?.slice(0,4)===yearKey);
   const sumIncome=a=>a.reduce((s,r)=>s+(Number(r.amount_charged)||0),0),sumCost=a=>a.reduce((s,r)=>s+financeMaterialTotal(r),0),sumExpense=a=>a.reduce((s,r)=>s+(Number(r.amount)||0),0);
   const net=a=>sumIncome(a)-sumCost(a);
+  const totalOutstanding=records.reduce((sum,r)=>sum+financeBalance(r),0);
   const dailyProfit=net(daily)-sumExpense(expDaily),monthProfit=net(current)-sumExpense(expMonth),yearProfit=net(yearly)-sumExpense(expYear),allProfit=net(records)-sumExpense(expenses);
   document.getElementById("title").textContent="Helios — Finansije PRO";
   document.getElementById("screen").innerHTML=`<div class="section">
@@ -990,13 +1012,14 @@ function drawFinance(){
       <div class="stat"><span>Čista zarada ovog meseca</span><b class="money">${money(monthProfit)}</b></div>
       <div class="stat"><span>Čista zarada ove godine</span><b>${money(yearProfit)}</b></div>
       <div class="stat"><span>Ukupna evidentirana čista zarada</span><b>${money(allProfit)}</b></div>
+      <div class="stat"><span>Ukupno dugovanje mušterija</span><b class="money">${money(totalOutstanding)}</b></div>
       <p class="hint">Čista zarada = naplaćeno − materijal po poslovima − opšti poslovni troškovi. Obračun uključuje samo evidentirane finansije.</p>
     </div>
     <div class="card"><div class="split"><h2>Opšti poslovni troškovi</h2><button class="btn small primary" onclick="businessExpenseOpen()">＋ Dodaj</button></div>
       ${expenses.length?expenses.slice(0,30).map(e=>`<div class="listItem"><div class="main"><b>${esc(e.category||"Trošak")} · ${money(e.amount)}</b><small>${esc(e.expense_date||"")} · ${esc(e.description||"")} ${e.note?" · "+esc(e.note):""}</small></div></div>`).join(""):`<div class="empty">Još nema unetih opštih troškova.</div>`}
     </div>
     <div class="card"><h2>Nalozi — unos finansija</h2><p class="muted">Unesi naplaćenu cenu i stvarne troškove materijala za svaki posao.</p>
-      ${jobsList.length?jobsList.map(j=>{const r=records.find(x=>x.job_id===j.id);return `<div class="listItem"><div class="main"><b>${esc(j.name)}</b><small>${esc(j.brand||"")} ${esc(j.model||"")} · ${esc(j.scheduled_date||j.created_at?.slice(0,10)||"")}</small>${r?`<span class="tag ok">UNETO · zarada ${money(Number(r.amount_charged)-financeMaterialTotal(r))}</span>`:`<span class="tag warn">NEMA UNOSA</span>`}</div><button class="btn small primary" onclick="cloudFinanceOpen('${j.id}')">${r?"Izmeni":"Unesi"}</button></div>`}).join(""):`<div class="empty">Još nema servisnih naloga.</div>`}
+      ${jobsList.length?jobsList.map(j=>{const r=records.find(x=>x.job_id===j.id);return `<div class="listItem"><div class="main"><b>${esc(j.name)}</b><small>${esc(j.brand||"")} ${esc(j.model||"")} · ${esc(j.scheduled_date||j.created_at?.slice(0,10)||"")}</small>${r?`<span class="tag ${financeBalance(r)>0?"warn":"ok"}">${financePaymentStatus(r)} · Cena ${money(r.amount_charged)} · Plaćeno ${money(r.amount_paid||0)} · Dug ${money(financeBalance(r))}</span><small>Zarada po obračunu: ${money(Number(r.amount_charged)-financeMaterialTotal(r))}</small>`:`<span class="tag warn">NEMA UNOSA</span>`}</div><button class="btn small primary" onclick="cloudFinanceOpen('${j.id}')">${r?"Otvori":"Unesi"}</button></div>`}).join(""):`<div class="empty">Još nema servisnih naloga.</div>`}
     </div>
   </div>`;
 }
@@ -1007,12 +1030,13 @@ function cloudFinanceBack(){
   loadJobs();
 }
 
-function cloudFinanceOpen(jobId){
+async function cloudFinanceOpen(jobId){
   stopPoll();
   const job=(state.jobs||[]).find(j=>j.id===jobId);
   if(!job)return toast("Servisni nalog nije pronađen. Osveži listu.");
   const existing=(state.finances||[]).find(r=>r.job_id===jobId)||{};
   state.financeJobId=jobId;
+  try{state.jobPayments=await jobPaymentRows(jobId)||[];}catch(e){state.jobPayments=[];toast("Učitavanje uplata nije uspelo: "+e.message)}
   const items=Array.isArray(existing.other_items)?existing.other_items:[];
   document.getElementById("title").textContent="Finansije naloga";
   document.getElementById("screen").innerHTML=`<div class="section">
@@ -1020,7 +1044,7 @@ function cloudFinanceOpen(jobId){
     <div class="card"><h2>${esc(job.name)}</h2><p class="muted">${esc(job.phone||"")} · ${esc(job.address||"")}</p><p>${esc(job.brand||"")} ${esc(job.model||"")}</p></div>
     <div class="card"><h2>Prihod</h2>
       <div class="field"><label>Datum izvedenog posla</label><input id="fin_date" type="date" value="${esc(existing.work_date||job.scheduled_date||new Date().toISOString().slice(0,10))}"></div>
-      <div class="field"><label>Koliko je naplaćeno mušteriji (RSD)</label><input id="fin_income" type="number" min="0" step="0.01" value="${esc(existing.amount_charged??"")}" oninput="cloudFinanceCalc()" placeholder="Npr. 18000"></div>
+      <div class="field"><label>Ukupna cena usluge / posla (RSD)</label><input id="fin_income" type="number" min="0" step="0.01" value="${esc(existing.amount_charged??"")}" oninput="cloudFinanceCalc()" placeholder="Npr. 18000"></div>
     </div>
     <div class="card"><h2>Materijal</h2><p class="hint">Unesi broj metara i cenu jednog metra. Helios sam računa ukupnu cenu svake stavke.</p>
       ${[['Bakarne cevi','fin_copper_m','fin_copper_p','copper_meters','copper_price'],['Kablovi','fin_cable_m','fin_cable_p','cable_meters','cable_price'],['Kondenz crevo','fin_hose_m','fin_hose_p','hose_meters','hose_price']].map(([label,mid,pid,mf,pf])=>`<h3>${label}</h3><div class="two"><div class="field"><label>Broj metara</label><input id="${mid}" type="number" min="0" step="0.01" value="${esc(existing[mf]??"")}" oninput="cloudFinanceCalc()"></div><div class="field"><label>Cena po metru (RSD)</label><input id="${pid}" type="number" min="0" step="0.01" value="${esc(existing[pf]??"")}" oninput="cloudFinanceCalc()"></div></div>`).join("")}
@@ -1032,13 +1056,36 @@ function cloudFinanceOpen(jobId){
       <div class="stat"><span>Kondenz crevo</span><b id="fin_hose_total">0,00 RSD</b></div>
       <div class="stat"><span>Ostali materijal</span><b id="fin_extra_total">0,00 RSD</b></div>
       <div class="stat"><span>Ukupan trošak materijala</span><b id="fin_material_total" class="money">0,00 RSD</b></div>
-      <div class="stat"><span>Naplaćeno</span><b id="fin_income_total">0,00 RSD</b></div>
+      <div class="stat"><span>Ukupna cena posla</span><b id="fin_income_total">0,00 RSD</b></div>
       <div class="stat"><span>ZARADA OD POSLA</span><b id="fin_profit" class="money">0,00 RSD</b></div>
       <p class="hint">Ovo je zarada nakon oduzimanja unetog materijala. Ako imaš dodatne troškove (gorivo, parking, pomoćni radnik), možemo ih dodati kao posebne stavke.</p>
+    </div>
+    <div class="card"><h2>Uplate mušterije</h2>
+      ${existing.id?`<div class="stat"><span>Ukupna cena</span><b>${money(existing.amount_charged)}</b></div><div class="stat"><span>Ukupno plaćeno</span><b>${money(existing.amount_paid||0)}</b></div><div class="stat"><span>Preostalo dugovanje</span><b class="money">${money(financeBalance(existing))}</b></div><p><span class="tag ${financeBalance(existing)>0?"warn":"ok"}">${financePaymentStatus(existing)}</span></p>
+      <h3>Istorija uplata</h3>${state.jobPayments.length?state.jobPayments.map(p=>`<div class="listItem"><div class="main"><b>${money(p.amount)}</b><small>${esc(p.payment_date||"")}${p.note?" · "+esc(p.note):""}</small></div></div>`).join(""):`<p class="muted">Još nema evidentiranih pojedinačnih uplata.</p>`}
+      ${financeBalance(existing)>0?`<div class="two"><div class="field"><label>Datum uplate</label><input id="pay_date" type="date" value="${new Date().toISOString().slice(0,10)}"></div><div class="field"><label>Iznos uplate (RSD)</label><input id="pay_amount" type="number" min="0.01" max="${financeBalance(existing)}" step="0.01" placeholder="0,00"></div></div><div class="field"><label>Napomena (opciono)</label><input id="pay_note" placeholder="Gotovina, uplata na račun..."></div><button class="btn primary" onclick="cloudPaymentSave()">＋ Evidentiraj uplatu</button>`:`<p class="hint">${Number(existing.amount_charged)>0?"Ovaj posao je u potpunosti plaćen.":"Unesi i sačuvaj ukupnu cenu posla da bi mogao da evidentiraš uplate."}</p>`}`:`<p class="hint">Prvo sačuvaj ukupnu cenu i troškove ovog posla. Zatim ćeš ovde moći da evidentiraš jednu ili više uplata.</p>`}
     </div>
     <div class="card"><div class="field"><label>Napomena</label><textarea id="fin_note" placeholder="Dodatne napomene">${esc(existing.note||"")}</textarea></div><button class="btn primary" onclick="cloudFinanceSave()">💾 Sačuvaj finansije</button></div>
   </div>`;
   cloudFinanceCalc();
+}
+
+async function cloudPaymentSave(){
+  try{
+    const jobId=state.financeJobId;
+    const record=(state.finances||[]).find(r=>r.job_id===jobId);
+    if(!jobId||!record?.id)throw Error("Prvo sačuvaj finansije ovog posla");
+    const amount=Number(document.getElementById("pay_amount")?.value)||0;
+    const balance=financeBalance(record);
+    if(amount<=0)throw Error("Unesi iznos veći od nule");
+    if(amount>balance+0.005)throw Error("Uplata ne može biti veća od preostalog dugovanja");
+    const payload={job_id:jobId,team_code:team(),created_by:state.auth?.user?.id||null,payment_date:document.getElementById("pay_date")?.value||new Date().toISOString().slice(0,10),amount,note:document.getElementById("pay_note")?.value.trim()||""};
+    await api("/rest/v1/service_payments",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(payload)});
+    toast("Uplata je sačuvana.");
+    const [f,p]=await Promise.all([financeRows(),jobPaymentRows(jobId)]);
+    state.finances=f||[];state.jobPayments=p||[];
+    await cloudFinanceOpen(jobId);
+  }catch(e){toast("Čuvanje uplate nije uspelo: "+e.message)}
 }
 
 function cloudFinanceAddExtra(){
@@ -1751,6 +1798,7 @@ window.businessExpenseOpen=businessExpenseOpen;
 window.businessExpenseSave=businessExpenseSave;
 window.cloudFinanceBack=cloudFinanceBack;
 window.cloudFinanceOpen=cloudFinanceOpen;
+window.cloudPaymentSave=cloudPaymentSave;
 window.cloudFinanceAddExtra=cloudFinanceAddExtra;
 window.cloudFinanceRemoveExtra=cloudFinanceRemoveExtra;
 window.cloudFinanceCalc=cloudFinanceCalc;
