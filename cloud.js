@@ -802,6 +802,51 @@ function plannerTodayList(){
 
 /* GARANCIJE I REKLAMACIJE */
 
+
+/* DNEVNE RUTE — pregled zakazanih servisa i Google Maps navigacija */
+function routeDateToday(){
+  const d=new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+}
+function routeMapsUrl(items){
+  const valid=items.filter(j=>(j.address||"").trim());
+  if(!valid.length)return "";
+  const destination=valid[valid.length-1].address.trim();
+  const params=new URLSearchParams({api:"1",destination,travelmode:"driving"});
+  if(valid.length>1)params.set("waypoints",valid.slice(0,-1).map(j=>j.address.trim()).join("|"));
+  return "https://www.google.com/maps/dir/?"+params.toString();
+}
+async function routesOpen(date){
+  try{
+    if(!configured())throw Error("Cloud nije podešen");
+    if(!state.auth){authScreen();return;}
+    const selected=date||document.getElementById("routeDate")?.value||routeDateToday();
+    state.jobs=await jobs();
+    const items=(state.jobs||[]).filter(j=>j.scheduled_date===selected&&j.status!=="otkazano")
+      .sort((a,b)=>(a.scheduled_time||"99:99").localeCompare(b.scheduled_time||"99:99")||(a.name||"").localeCompare(b.name||"","sr"));
+    const withAddress=items.filter(j=>(j.address||"").trim());
+    const maps=routeMapsUrl(items);
+    document.getElementById("title").textContent="Dnevne rute";
+    document.getElementById("screen").innerHTML=`
+      <div class="section">
+        <div class="card">
+          <div class="split"><div><h2>🗺️ Dnevne rute</h2><p class="muted">Servisi za izabrani dan, poređani po zakazanom vremenu.</p></div><button class="btn" onclick="routesOpen()">Danas</button></div>
+          <div class="field"><label>Izaberi datum</label><input id="routeDate" type="date" value="${esc(selected)}" onchange="routesOpen(this.value)"></div>
+          <div class="stat"><span>Ukupno zakazanih servisa</span><b>${items.length}</b></div>
+          <div class="stat"><span>Adresa sa navigacijom</span><b>${withAddress.length}</b></div>
+          ${maps?`<a class="btn primary" style="display:block;text-align:center;text-decoration:none;margin-top:12px" href="${esc(maps)}" target="_blank" rel="noopener">🧭 Otvori celu rutu u Google Maps</a>`:`<p class="hint">Za navigaciju je potrebna adresa bar jednog servisa.</p>`}
+        </div>
+        ${items.length?items.map((j,i)=>`<div class="card">
+          <div class="split"><b>${i+1}. ${esc(j.name||"Bez imena")}</b><span class="tag">${esc((j.scheduled_time||"").slice(0,5)||"Vreme nije uneto")}</span></div>
+          <p>${esc(j.address||"Adresa nije uneta")}</p>
+          <small>${esc(j.phone||"")}${j.brand?` · ${esc(j.brand)} ${esc(j.model||"")}`:""}</small>
+          ${j.address?`<div class="row" style="margin-top:10px"><a class="btn small" style="text-decoration:none" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(j.address)}" target="_blank" rel="noopener">📍 Navigacija do mušterije</a></div>`:""}
+        </div>`).join(""):`<div class="empty">Nema zakazanih servisa za ovaj dan.</div>`}
+        <p class="hint">Redosled je prema zakazanom vremenu. Optimizaciju najkraće vožnje i ručno menjanje redosleda možemo dodati u sledećoj doradi.</p>
+      </div>`;
+  }catch(e){toast("Dnevne rute: "+e.message);}
+}
+
 function guaranteeStatus(expiry){
   if(!expiry)return {text:"Bez roka",cls:""};
   const d=new Date(expiry+"T23:59:59");
@@ -1691,6 +1736,7 @@ window.serviceReportSave=serviceReportSave;
 window.serviceReportPrint=serviceReportPrint;
 window.plannerTodayList=plannerTodayList;
 window.guaranteesOpen=guaranteesOpen;
+window.routesOpen=routesOpen;
 window.guaranteeSave=guaranteeSave;
 
 })();
