@@ -539,6 +539,112 @@ function bobiPanel(){
   `;
 }
 
+
+/* DIGITALNI SERVISNI ZAPISNIK */
+
+function reportBlank(job){
+  return {
+    job_id:job.id,
+    work_done:"",
+    parts:[],
+    photos:[],
+    customer_signature:"",
+    customer_note:"",
+    technician_note:"",
+    warranty_months:12
+  };
+}
+
+async function getReport(jobId){
+  const rows=await api(`/rest/v1/service_reports?job_id=eq.${encodeURIComponent(jobId)}&select=*&limit=1`);
+  return Array.isArray(rows)&&rows[0]?rows[0]:null;
+}
+
+function reportPhotoInput(){
+  return `<div class="field"><label>Fotografije rada</label><input id="sr_photos" type="file" accept="image/*" multiple capture="environment" onchange="serviceReportPhotos(this)"><div id="sr_photo_prev" class="thumbs"></div></div>`;
+}
+
+function drawReportPhotoPreview(){
+  const el=document.getElementById("sr_photo_prev");
+  if(!el)return;
+  el.innerHTML=(window._heliosReportPhotos||[]).map((p,i)=>`<div class="thumb"><img src="${esc(p)}"><button type="button" onclick="removeServiceReportPhoto(${i})">×</button></div>`).join("");
+}
+
+function serviceReportPhotos(input){
+  const files=[...(input.files||[])];
+  window._heliosReportPhotos=window._heliosReportPhotos||[];
+  files.forEach(f=>{const r=new FileReader();r.onload=()=>{window._heliosReportPhotos.push(String(r.result));drawReportPhotoPreview()};r.readAsDataURL(f)});
+  input.value="";
+}
+
+function removeServiceReportPhoto(i){
+  (window._heliosReportPhotos||[]).splice(i,1);drawReportPhotoPreview();
+}
+
+function signaturePadHTML(existing=""){
+  return `<div class="field"><label>Potpis mušterije</label><div class="signatureWrap"><canvas id="sr_signature" width="900" height="260"></canvas><button class="btn small" type="button" onclick="clearServiceSignature()">Obriši potpis</button></div></div>`;
+}
+
+function initSignature(existing=""){
+  const c=document.getElementById("sr_signature"); if(!c)return;
+  const ctx=c.getContext("2d");ctx.lineWidth=3;ctx.lineCap="round";ctx.strokeStyle="#071522";
+  if(existing){const img=new Image();img.onload=()=>ctx.drawImage(img,0,0,c.width,c.height);img.src=existing;}
+  let drawing=false;
+  const pos=e=>{const r=c.getBoundingClientRect();const x=(e.clientX-r.left)*c.width/r.width,y=(e.clientY-r.top)*c.height/r.height;return{x,y}};
+  c.onpointerdown=e=>{drawing=true;c.setPointerCapture(e.pointerId);const p=pos(e);ctx.beginPath();ctx.moveTo(p.x,p.y)};
+  c.onpointermove=e=>{if(!drawing)return;const p=pos(e);ctx.lineTo(p.x,p.y);ctx.stroke()};
+  c.onpointerup=c.onpointercancel=()=>drawing=false;
+}
+
+function clearServiceSignature(){const c=document.getElementById("sr_signature");if(c)c.getContext("2d").clearRect(0,0,c.width,c.height)}
+
+async function serviceReportOpen(jobId){
+  const job=(state.jobs||[]).find(j=>j.id===jobId);if(!job)return;
+  try{
+    const existing=await getReport(jobId);const r=existing?.report_data||reportBlank(job);
+    window._heliosReportPhotos=Array.isArray(r.photos)?[...r.photos]:[];
+    openModal("Digitalni servisni zapisnik",`<div class="reportHead"><div><h2 style="margin:0">HELIOS — Servisni zapisnik</h2><small>${esc(job.name)} · ${esc(job.phone||"")}</small></div><span class="tag">${esc(job.status||"")}</span></div>
+      <div class="two"><div class="field"><label>Datum servisa</label><input id="sr_date" type="date" value="${esc(job.scheduled_date||new Date().toISOString().slice(0,10))}"></div><div class="field"><label>Vreme</label><input id="sr_time" type="time" value="${esc(String(job.scheduled_time||"").slice(0,5))}"></div></div>
+      <div class="two"><div class="field"><label>Mušterija</label><input id="sr_name" value="${esc(job.name||"")}"></div><div class="field"><label>Telefon</label><input id="sr_phone" value="${esc(job.phone||"")}"></div></div>
+      <div class="field"><label>Adresa</label><input id="sr_address" value="${esc(job.address||"")}"></div>
+      <div class="two"><div class="field"><label>Marka</label><input id="sr_brand" value="${esc(job.brand||"")}"></div><div class="field"><label>Model</label><input id="sr_model" value="${esc(job.model||"")}"></div></div>
+      <div class="field"><label>Kvar / prijava mušterije</label><textarea id="sr_symptom">${esc(job.symptom||"")}</textarea></div>
+      <div class="field"><label>Urađeni radovi</label><textarea id="sr_work">${esc(r.work_done||"")}</textarea></div>
+      <div class="field"><label>Ugrađeni delovi / materijal</label><textarea id="sr_parts" placeholder="Deo — količina — cena, svaki u novi red">${esc((r.parts||[]).map(x=>`${x.name||""} — ${x.qty||""} — ${x.price||""}`).join("\n"))}</textarea></div>
+      <div class="field"><label>Napomena servisera</label><textarea id="sr_tech">${esc(r.technician_note||"")}</textarea></div>
+      <div class="field"><label>Garancija (meseci)</label><input id="sr_warranty" type="number" min="0" value="${Number(r.warranty_months??12)}"></div>
+      ${reportPhotoInput()}
+      ${signaturePadHTML(r.customer_signature||"")}
+      <div class="field"><label>Napomena mušterije</label><textarea id="sr_customer_note">${esc(r.customer_note||"")}</textarea></div>
+      <div class="row"><button class="btn primary" onclick="serviceReportSave('${jobId}')">💾 Sačuvaj zapisnik</button><button class="btn" onclick="serviceReportPrint('${jobId}')">🖨️ PDF / Štampaj</button></div>
+      <p class="hint">Za PDF izaberi „Sačuvaj kao PDF“ u prozoru za štampu.</p>`);
+    setTimeout(()=>{drawReportPhotoPreview();initSignature(r.customer_signature||"")},50);
+  }catch(e){toast("Zapisnik: "+e.message)}
+}
+
+function signatureData(){const c=document.getElementById("sr_signature");return c?c.toDataURL("image/png"):""}
+
+async function serviceReportSave(jobId){
+  try{
+    const old=await getReport(jobId);const lines=document.getElementById("sr_parts").value.split(/\n+/).map(x=>x.trim()).filter(Boolean);
+    const parts=lines.map(x=>{const a=x.split(/\s*[—-]\s*/);return{name:a[0]||x,qty:a[1]||"",price:a[2]||""}});
+    const data={job_id:jobId,work_done:document.getElementById("sr_work").value.trim(),parts,photos:window._heliosReportPhotos||[],customer_signature:signatureData(),customer_note:document.getElementById("sr_customer_note").value.trim(),technician_note:document.getElementById("sr_tech").value.trim(),warranty_months:Number(document.getElementById("sr_warranty").value)||0,service_date:document.getElementById("sr_date").value||null,service_time:document.getElementById("sr_time").value||null};
+    await api("/rest/v1/service_reports?on_conflict=job_id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=representation"},body:JSON.stringify({job_id:jobId,team_code:team(),report_data:data,updated_at:new Date().toISOString()})});
+    await updateJob(jobId,{status:"zavrseno"});
+    toast("Servisni zapisnik je sačuvan");
+    await loadJobs();
+    serviceReportOpen(jobId);
+  }catch(e){toast("Čuvanje zapisnika nije uspelo: "+e.message)}
+}
+
+async function serviceReportPrint(jobId){
+  try{
+    const job=(state.jobs||[]).find(j=>j.id===jobId);const rr=await getReport(jobId);const r=rr?.report_data||reportBlank(job);const parts=(r.parts||[]).map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.qty)}</td><td>${esc(x.price)}</td></tr>`).join("");const photos=(r.photos||[]).map(x=>`<img src="${esc(x)}">`).join("");
+    const w=window.open("","_blank");if(!w)return toast("Pregledač je blokirao novi prozor");
+    w.document.write(`<!doctype html><html lang="sr"><head><meta charset="utf-8"><title>Helios servisni zapisnik</title><style>body{font-family:Arial,sans-serif;padding:30px;color:#111}h1{margin-bottom:4px}.meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:18px 0}.box{border:1px solid #bbb;padding:12px;margin:12px 0;border-radius:8px}table{width:100%;border-collapse:collapse}td,th{border:1px solid #bbb;padding:7px;text-align:left}.photos{display:flex;flex-wrap:wrap;gap:8px}.photos img{width:180px;height:140px;object-fit:cover;border:1px solid #bbb}.sig{max-width:420px;max-height:140px;border:1px solid #bbb}.foot{margin-top:30px;display:flex;justify-content:space-between}.noPrint{margin-bottom:20px}@media print{.noPrint{display:none}}</style></head><body><div class="noPrint"><button onclick="window.print()">Sačuvaj kao PDF / Štampaj</button></div><h1>HELIOS — Servisni zapisnik</h1><div>Klima servis Bobby</div><div class="meta"><div><b>Mušterija:</b> ${esc(job?.name||"")}<br><b>Telefon:</b> ${esc(job?.phone||"")}<br><b>Adresa:</b> ${esc(job?.address||"")}</div><div><b>Datum:</b> ${esc(r.service_date||job?.scheduled_date||"")}<br><b>Vreme:</b> ${esc(r.service_time||job?.scheduled_time||"")}<br><b>Klima:</b> ${esc(job?.brand||"")} ${esc(job?.model||"")}</div></div><div class="box"><b>Kvar / prijava</b><p>${esc(job?.symptom||"")}</p></div><div class="box"><b>Urađeni radovi</b><p>${esc(r.work_done||"").replace(/\n/g,"<br>")}</p></div><div class="box"><b>Ugrađeni delovi / materijal</b><table><tr><th>Deo</th><th>Količina</th><th>Cena</th></tr>${parts||"<tr><td colspan=3>Nije navedeno</td></tr>"}</table></div><div class="box"><b>Napomena servisera</b><p>${esc(r.technician_note||"").replace(/\n/g,"<br>")}</p><b>Garancija:</b> ${Number(r.warranty_months||0)} meseci</div>${photos?`<div class="box"><b>Fotografije</b><div class="photos">${photos}</div></div>`:""}${r.customer_note?`<div class="box"><b>Napomena mušterije</b><p>${esc(r.customer_note).replace(/\n/g,"<br>")}</p></div>`:""}<div class="foot"><div><b>Potpis mušterije</b><br>${r.customer_signature?`<img class="sig" src="${esc(r.customer_signature)}">`:"________________________"}</div><div><b>Serviser</b><br><br>________________________</div></div></body></html>`);w.document.close();setTimeout(()=>w.print(),300);
+  }catch(e){toast("PDF zapisnika nije moguće otvoriti: "+e.message)}
+}
+
 /* PRIKAZ SERVISA */
 
 function drawJobs(){
@@ -601,6 +707,7 @@ function drawJobs(){
             `}
 
             <button class="btn" onclick="cloudFinanceOpen('${j.id}')">💰 Finansije</button>
+            <button class="btn" onclick="serviceReportOpen('${j.id}')">📝 Zapisnik</button>
             <button class="btn" onclick="cloudDeleteJob('${j.id}')">🗑 Obriši</button>
 
           </div>
@@ -648,99 +755,6 @@ function calendarStatus(s){
   return labels[s]||"ZAKAZANO";
 }
 
-function calendarOpenJob(id){
-  const j=(state.jobs||[]).find(x=>x.id===id);
-  if(!j)return;
-
-  const date=j.scheduled_date
-    ? new Date(j.scheduled_date+"T12:00:00").toLocaleDateString("sr-RS",{weekday:"long",day:"2-digit",month:"2-digit",year:"numeric"})
-    : "Datum nije određen";
-
-  const time=j.scheduled_time
-    ? String(j.scheduled_time).slice(0,5)
-    : "Vreme nije određeno";
-
-  const status=calendarStatus(j.status);
-
-  openModal(
-    "Servisni nalog",
-    `<div class="section" style="padding:0">
-      <div class="card" style="margin:0">
-        <div class="split">
-          <div>
-            <h3 style="margin:0">${esc(j.name||"Bez imena")}</h3>
-            <small>${esc(j.phone||"")}</small>
-          </div>
-          ${statusTag(j.status)}
-        </div>
-
-        <p><b>📅 ${esc(date)}</b><br>🕒 <b>${esc(time)}</b></p>
-
-        ${j.address?`<p>📍 ${esc(j.address)}</p>`:""}
-        ${j.maps_url?`<p><a class="btn small" href="${esc(j.maps_url)}" target="_blank" rel="noopener">🗺️ Otvori lokaciju</a></p>`:""}
-
-        ${j.brand||j.model?`<p><b>Klima:</b> ${esc(j.brand||"")} ${esc(j.model||"")}</p>`:""}
-        ${j.symptom?`<p><b>Problem:</b><br>${esc(j.symptom)}</p>`:""}
-        ${j.note?`<p class="muted"><b>Napomena:</b><br>${esc(j.note)}</p>`:""}
-
-        <div class="row" style="margin-top:12px">
-          ${state.role==="bobi"?`
-            <button class="btn" onclick="cloudStatus('${j.id}','preuzeto');closeModal()">Preuzeto</button>
-            <button class="btn" onclick="cloudStatus('${j.id}','teren');closeModal()">Na terenu</button>
-            <button class="btn primary" onclick="cloudStatus('${j.id}','zavrseno');closeModal()">Završeno</button>
-            <button class="btn" onclick="cloudImport('${j.id}');closeModal()">Dodaj u Korisnike</button>
-          `:`
-            <button class="btn" onclick="cloudStatus('${j.id}','zakazano');closeModal()">Zakazano</button>
-            <button class="btn" onclick="cloudStatus('${j.id}','otkazano');closeModal()">Otkaži</button>
-          `}
-          <button class="btn" onclick="cloudFinanceOpen('${j.id}');closeModal()">💰 Finansije</button>
-        </div>
-      </div>
-    </div>`
-  );
-}
-
-function calendarOpenDay(dateKey){
-  const items=(state.jobs||[])
-    .filter(j=>j.scheduled_date===dateKey && j.status!=="otkazano")
-    .sort((a,b)=>
-      (a.scheduled_time||"99:99").localeCompare(b.scheduled_time||"99:99") ||
-      (a.name||"").localeCompare(b.name||"","sr")
-    );
-
-  const date=new Date(dateKey+"T12:00:00");
-  const title=date.toLocaleDateString("sr-RS",{
-    weekday:"long",
-    day:"2-digit",
-    month:"long",
-    year:"numeric"
-  });
-
-  openModal(
-    "Spisak servisa — "+title,
-    `<div class="section" style="padding:0">
-      <div class="card" style="margin:0">
-        <div class="tag" style="display:inline-block;margin-bottom:10px">
-          ${items.length} ${items.length===1?"servis":"servisa"}
-        </div>
-
-        ${items.length ? items.map(j=>`
-          <button class="card" style="display:block;width:100%;text-align:left;cursor:pointer;margin:8px 0;padding:12px" onclick="calendarOpenJob('${j.id}')">
-            <div class="split">
-              <div>
-                <b>${j.scheduled_time?`🕒 ${esc(String(j.scheduled_time).slice(0,5))} · `:"🕒 Vreme nije određeno · "}${esc(j.name||"Bez imena")}</b>
-                <small style="display:block">${esc(j.phone||"")}</small>
-                ${j.address?`<small style="display:block">📍 ${esc(j.address)}</small>`:""}
-              </div>
-              ${statusTag(j.status)}
-            </div>
-          </button>
-        `).join("") : `<p class="muted">Nema zakazanih servisa za ovaj dan.</p>`}
-      </div>
-    </div>`
-  );
-}
-
 function drawCalendar(){
   const root=document.getElementById("cloudCalendar");
   if(!root)return;
@@ -756,28 +770,32 @@ function drawCalendar(){
     const key=calendarDateKey(date);
     const items=jobs.filter(j=>j.scheduled_date===key).sort((a,b)=>(a.scheduled_time||"99:99").localeCompare(b.scheduled_time||"99:99")||(a.name||"").localeCompare(b.name||"","sr"));
     return `<div class="card" style="margin:0;min-width:190px;${key===today?"border:2px solid var(--primary,#25865b);":""}">
-      <div class="split">
-        <button class="btn small" style="font-weight:700" onclick="calendarOpenDay('${key}')">${label}</button>
-        <span class="tag ${key===today?"ok":""}">${date.getDate()}.${date.getMonth()+1}.</span>
-      </div>
+      <div class="split"><b>${label}</b><span class="tag ${key===today?"ok":""}">${date.getDate()}.${date.getMonth()+1}.</span></div>
       <div class="tag" style="display:inline-block;margin-top:6px">${items.length} ${items.length===1?"posao":"poslova"}</div>
-      ${items.length?items.map(j=>`<button style="display:block;width:100%;text-align:left;background:transparent;border:0;border-top:1px solid var(--border,#ddd);padding:9px 0 0;margin-top:9px;cursor:pointer" onclick="calendarOpenJob('${j.id}')">
+      ${items.length?items.map(j=>`<div class="plannerJob" onclick="serviceReportOpen('${j.id}')" style="border-top:1px solid var(--border,#ddd);padding-top:9px;margin-top:9px;cursor:pointer">
         <b>${j.scheduled_time?`🕒 ${esc(String(j.scheduled_time).slice(0,5))} · `:"🕒 Vreme nije određeno · "}${esc(j.name||"Bez imena")}</b>
         <small style="display:block">${esc(j.brand||"")} ${esc(j.model||"")}</small>
         <small style="display:block">${esc(j.phone||"")}</small>
         ${j.address?`<small style="display:block">📍 ${esc(j.address)}</small>`:""}
-        ${j.maps_url?`<small style="display:block">🗺️ Lokacija dostupna</small>`:""}
+        ${j.maps_url?`<small style="display:block"><a href="${esc(j.maps_url)}" target="_blank" rel="noopener">Otvori lokaciju u Maps</a></small>`:""}
         <span class="tag ${j.status==="zavrseno"?"ok":j.status==="zakazano"?"warn":""}">${calendarStatus(j.status)}</span>
-      </button>`).join(""):`<p class="muted" style="margin:10px 0 0">Nema termina</p>`}
+      </div>`).join(""):`<p class="muted" style="margin:10px 0 0">Nema termina</p>`}
     </div>`;
   }).join("");
   root.innerHTML=`<div class="card">
     <div class="split" style="gap:8px;flex-wrap:wrap"><div><h2 style="margin:0">📅 Nedeljni kalendar</h2><small class="muted">${range}</small></div>
       <div class="row"><button class="btn small" onclick="calendarShift(-1)">← Prethodna</button><button class="btn small" onclick="calendarCurrent()">Ova nedelja</button><button class="btn small" onclick="calendarShift(1)">Sledeća →</button></div>
     </div>
-    <p class="hint">Termini se automatski preuzimaju iz zajedničkih naloga. Novi termin se pojavljuje čim se servis sačuva; drugi uređaj ga preuzima automatski pri osvežavanju.</p>
+    <div class="plannerQuick"><button class="btn small primary" onclick="plannerTodayList()">📋 Današnji spisak</button><span class="hint">Klik na servis otvara zapisnik. Termini se automatski povlače iz zajedničkih naloga.</span></div>
     <div style="display:grid;grid-template-columns:repeat(7,minmax(190px,1fr));gap:8px;overflow-x:auto;padding-bottom:6px">${cells}</div>
   </div>`;
+}
+
+
+function plannerTodayList(){
+  const today=calendarDateKey(new Date());
+  const a=(state.jobs||[]).filter(j=>j.scheduled_date===today&&j.status!=="otkazano").sort((x,y)=>(x.scheduled_time||"99:99").localeCompare(y.scheduled_time||"99:99"));
+  openModal("Današnji servisi",a.length?`<div class="cloudList">${a.map((j,i)=>`<div class="card"><div class="split"><b>${i+1}. ${esc(j.scheduled_time?String(j.scheduled_time).slice(0,5):"Bez vremena")} — ${esc(j.name)}</b>${statusTag(j.status)}</div><small>${esc(j.phone||"")} · ${esc(j.address||"")}</small><div class="row" style="margin-top:10px"><button class="btn" onclick="serviceReportOpen('${j.id}')">📝 Zapisnik</button>${j.maps_url?`<a class="btn" href="${esc(j.maps_url)}" target="_blank" rel="noopener">🗺️ Navigacija</a>`:""}</div></div>`).join("")}</div>`:`<div class="empty">Danas nema zakazanih servisa.</div>`);
 }
 
 /* FINANSIJE MONTAŽA I SERVISA */
@@ -1584,8 +1602,6 @@ window.cloudPhoto=cloudPhoto;
 window.cloudStatus=cloudStatus;
 window.calendarShift=calendarShift;
 window.calendarCurrent=calendarCurrent;
-window.calendarOpenDay=calendarOpenDay;
-window.calendarOpenJob=calendarOpenJob;
 window.cloudImport=cloudImport;
 window.cloudRole=cloudRole;
 window.cloudRefresh=cloudRefresh;
@@ -1598,5 +1614,12 @@ window.cloudFinanceAddExtra=cloudFinanceAddExtra;
 window.cloudFinanceRemoveExtra=cloudFinanceRemoveExtra;
 window.cloudFinanceCalc=cloudFinanceCalc;
 window.cloudFinanceSave=cloudFinanceSave;
+window.serviceReportOpen=serviceReportOpen;
+window.serviceReportPhotos=serviceReportPhotos;
+window.removeServiceReportPhoto=removeServiceReportPhoto;
+window.clearServiceSignature=clearServiceSignature;
+window.serviceReportSave=serviceReportSave;
+window.serviceReportPrint=serviceReportPrint;
+window.plannerTodayList=plannerTodayList;
 
 })();
