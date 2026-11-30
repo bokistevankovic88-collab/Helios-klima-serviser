@@ -465,7 +465,7 @@ function home(){layout("Klima servis",`<div class="hero"><h1>Helios Klima Servis
 <button class="tile" onclick="go('modelsView')"><div class="emoji">❄️</div><b>Modeli klime</b><span>Marka, model, INVERTER i ON/OFF</span></button>
 <button class="tile" onclick="go('customers')"><div class="emoji">👥</div><b>Korisnici</b><span>Servisi, montaže, popravke, fotografije i istorija</span></button>
 <button class="tile" onclick="go('upcoming')"><div class="emoji">🔔</div><b>Predstojeći servisi</b><span>Ko je sledeći na redu i koliko dana je ostalo</span></button>
-<button class="tile" onclick="go('finances')"><div class="emoji">💰</div><b>Finansije</b><span>Trošak materijala i zarada po nalogu</span></button>
+<button class="tile" onclick="window.cloudFinance?window.cloudFinance():go('finances')"><div class="emoji">💰</div><b>Finansije PRO</b><span>Prihodi, materijal, opšti troškovi i čista zarada</span></button>
 <button class="tile" onclick="window.routesOpen&&window.routesOpen()"><div class="emoji">🗺️</div><b>Dnevne rute</b><span>Dnevni raspored mušterija i navigacija do adresa</span></button>
 <button class="tile" onclick="go('dispatcher')"><div class="emoji">📲</div><b>Ana ↔ Bobi</b><span>Novi servis, statusi i zajednički nalog</span></button>
 <button class="tile" onclick="go('tools')"><div class="emoji">🧰</div><b>Servisni alat</b><span>Šifre, AI pomoćnik, backup i dokumentacija</span></button>
