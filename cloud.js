@@ -648,7 +648,7 @@ async function serviceReportSave(jobId){
     const job=(state.jobs||[]).find(j=>j.id===jobId);
     if(job&&window.heliosNewCustomerFromCloud)await window.heliosNewCustomerFromCloud(job,data);
     await updateJob(jobId,{status:"zavrseno"});
-    toast("Zapisnik je sačuvan, mušterija je upisana u Korisnike, a nalog završen.");
+    toast("Zapisnik je sačuvan, klijent je upisana u Korisnike, a nalog završen.");
     await loadJobs();
   }catch(e){toast("Čuvanje zapisnika nije uspelo: "+e.message)}
 }
@@ -906,7 +906,7 @@ async function guaranteesOpen(){
       </div>
       <div class="card" style="margin-top:12px">
         <h3 style="margin-top:0">Pregled garancija</h3>
-        ${rows.length?`<div class="cloudList">${rows.map(r=>{const j=jobsList.find(x=>x.id===r.job_id)||{};const st=guaranteeStatus(r.expiry_date);return `<div class="card"><div class="split"><b>${esc(j.name||"Nepoznata mušterija")}</b><span class="tag ${st.cls}">${st.text}</span></div><small>${esc(j.brand||"")} ${esc(j.model||"")} · ${esc(j.address||"")}</small><div style="margin-top:8px"><b>Garancija:</b> ${esc(r.start_date||"")} → ${esc(r.expiry_date||"")}</div><div><b>Reklamacija:</b> ${esc(r.complaint_status||"nema")}</div>${r.note?`<div class="muted" style="margin-top:6px">${esc(r.note)}</div>`:""}</div>`}).join("")}</div>`:`<div class="empty">Nema evidentiranih garancija.</div>`}
+        ${rows.length?`<div class="cloudList">${rows.map(r=>{const j=jobsList.find(x=>x.id===r.job_id)||{};const st=guaranteeStatus(r.expiry_date);return `<div class="card"><div class="split"><b>${esc(j.name||"Nepoznata klijent")}</b><span class="tag ${st.cls}">${st.text}</span></div><small>${esc(j.brand||"")} ${esc(j.model||"")} · ${esc(j.address||"")}</small><div style="margin-top:8px"><b>Garancija:</b> ${esc(r.start_date||"")} → ${esc(r.expiry_date||"")}</div><div><b>Reklamacija:</b> ${esc(r.complaint_status||"nema")}</div>${r.note?`<div class="muted" style="margin-top:6px">${esc(r.note)}</div>`:""}</div>`}).join("")}</div>`:`<div class="empty">Nema evidentiranih garancija.</div>`}
       </div>
     `);
   }catch(e){toast("Garancije nije moguće učitati: "+e.message)}
@@ -1013,7 +1013,7 @@ function drawFinance(){
       <div class="stat"><span>Čista zarada ovog meseca</span><b class="money">${money(monthProfit)}</b></div>
       <div class="stat"><span>Čista zarada ove godine</span><b>${money(yearProfit)}</b></div>
       <div class="stat"><span>Ukupna evidentirana čista zarada</span><b>${money(allProfit)}</b></div>
-      <div class="stat"><span>Ukupno dugovanje mušterija</span><b class="money">${money(totalOutstanding)}</b></div>
+      <div class="stat"><span>Ukupno dugovanje klijent</span><b class="money">${money(totalOutstanding)}</b></div>
       <p class="hint">Čista zarada = naplaćeno − materijal po poslovima − opšti poslovni troškovi. Obračun uključuje samo evidentirane finansije.</p>
     </div>
     <div class="card"><div class="split"><h2>Opšti poslovni troškovi</h2><button class="btn small primary" onclick="businessExpenseOpen()">＋ Dodaj</button></div>
@@ -1333,7 +1333,7 @@ async function cloudImport(id){
       reportData=report?.report_data||{};
     }catch(e){}
     await window.heliosNewCustomerFromCloud(j,reportData);
-    toast("Mušterija i servisna istorija su upisani u Korisnike.");
+    toast("Klijent i servisna istorija su upisani u Korisnike.");
   }catch(e){
     toast("Dodavanje u Korisnike nije uspelo: "+e.message);
   }
