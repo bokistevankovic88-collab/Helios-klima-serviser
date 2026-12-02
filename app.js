@@ -541,7 +541,7 @@ window.addEventListener("unhandledrejection",e=>{console.error(e.reason)});
 document.getElementById("homeBtn").onclick=()=>go("home");document.getElementById("backBtn").onclick=()=>go("home");
 window.localFinances=localFinances;window.localFinanceOpen=localFinanceOpen;window.localFinanceSave=localFinanceSave;window.localFinanceFilter=localFinanceFilter;window.localFinanceAddExtra=localFinanceAddExtra;window.localFinanceRemoveExtra=localFinanceRemoveExtra;window.localFinanceCalc=localFinanceCalc;window.setCustomerFilter=value=>{customerFilter=String(value??"");drawCustomerList()};window.go=go;window.heliosGetAll=getAll;window.heliosPut=put;window.heliosNewCustomerFromCloud=async function(job,reportData={}) {
  const all=await getAll();
- const norm=v=>String(v||"").trim().toLowerCase().replace(/\\s+/g," ");
+ const norm=v=>String(v||"").trim().toLowerCase().replace(/\s+/g," ");
  const phone=norm(job.phone),name=norm(job.name);
  const existing=all.find(x=>x.cloudJobId===job.id||(phone&&name&&norm(x.phone)===phone&&norm(x.name)===name));
  const serviceDate=(reportData.service_date||job.scheduled_date||job.created_at||new Date().toISOString()).slice(0,10);
