@@ -597,21 +597,51 @@ function removeServiceReportPhoto(i){
 }
 
 function signaturePadHTML(existing=""){
-  return `<div class="field"><label>Potpis mušterije</label><div class="signatureWrap"><canvas id="sr_signature" width="900" height="260"></canvas><button class="btn small" type="button" onclick="clearServiceSignature()">Obriši potpis</button></div></div>`;
+  return `<div class="field"><label>Potpis klijenta</label><div class="signatureWrap"><canvas id="sr_signature" width="1200" height="320" aria-label="Polje za potpis klijenta"></canvas><div class="signatureActions"><button class="btn small" type="button" onclick="clearServiceSignature()">Obriši potpis</button><span class="hint">Potpiši se prstom ili mišem u polju iznad.</span></div></div></div>`;
 }
 
 function initSignature(existing=""){
   const c=document.getElementById("sr_signature"); if(!c)return;
-  const ctx=c.getContext("2d");ctx.lineWidth=3;ctx.lineCap="round";ctx.strokeStyle="#071522";
-  if(existing){const img=new Image();img.onload=()=>ctx.drawImage(img,0,0,c.width,c.height);img.src=existing;}
+  const ctx=c.getContext("2d",{willReadFrequently:true});
+  ctx.lineWidth=4;ctx.lineCap="round";ctx.lineJoin="round";ctx.strokeStyle="#071522";
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,c.width,c.height);
+  if(existing){
+    const img=new Image();
+    img.onload=()=>ctx.drawImage(img,0,0,c.width,c.height);
+    img.src=existing;
+  }
   let drawing=false;
-  const pos=e=>{const r=c.getBoundingClientRect();const x=(e.clientX-r.left)*c.width/r.width,y=(e.clientY-r.top)*c.height/r.height;return{x,y}};
-  c.onpointerdown=e=>{drawing=true;c.setPointerCapture(e.pointerId);const p=pos(e);ctx.beginPath();ctx.moveTo(p.x,p.y)};
-  c.onpointermove=e=>{if(!drawing)return;const p=pos(e);ctx.lineTo(p.x,p.y);ctx.stroke()};
-  c.onpointerup=c.onpointercancel=()=>drawing=false;
+  let last=null;
+  const pos=e=>{
+    const r=c.getBoundingClientRect();
+    return {x:(e.clientX-r.left)*c.width/r.width,y:(e.clientY-r.top)*c.height/r.height};
+  };
+  c.onpointerdown=e=>{
+    e.preventDefault();
+    drawing=true;
+    last=pos(e);
+    try{c.setPointerCapture(e.pointerId)}catch(_){ }
+    ctx.beginPath();ctx.moveTo(last.x,last.y);ctx.lineTo(last.x+0.01,last.y+0.01);ctx.stroke();
+  };
+  c.onpointermove=e=>{
+    if(!drawing)return;
+    e.preventDefault();
+    const p=pos(e);
+    ctx.beginPath();ctx.moveTo(last.x,last.y);ctx.lineTo(p.x,p.y);ctx.stroke();
+    last=p;
+  };
+  const end=e=>{drawing=false;last=null;try{if(e?.pointerId!=null)c.releasePointerCapture(e.pointerId)}catch(_){} };
+  c.onpointerup=end;c.onpointercancel=end;c.onpointerleave=e=>{if(drawing&&e.buttons===0)end(e)};
 }
 
-function clearServiceSignature(){const c=document.getElementById("sr_signature");if(c)c.getContext("2d").clearRect(0,0,c.width,c.height)}
+function clearServiceSignature(){
+  const c=document.getElementById("sr_signature");
+  if(!c)return;
+  const ctx=c.getContext("2d");
+  ctx.clearRect(0,0,c.width,c.height);
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,c.width,c.height);
+  ctx.strokeStyle="#071522";ctx.lineWidth=4;ctx.lineCap="round";ctx.lineJoin="round";
+}
 
 async function serviceReportOpen(jobId){
   const job=(state.jobs||[]).find(j=>j.id===jobId);if(!job)return;
