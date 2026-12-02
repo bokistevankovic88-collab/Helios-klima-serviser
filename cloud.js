@@ -641,14 +641,15 @@ function signatureData(){const c=document.getElementById("sr_signature");return 
 
 async function serviceReportSave(jobId){
   try{
-    const old=await getReport(jobId);const lines=document.getElementById("sr_parts").value.split(/\n+/).map(x=>x.trim()).filter(Boolean);
-    const parts=lines.map(x=>{const a=x.split(/\s*[—-]\s*/);return{name:a[0]||x,qty:a[1]||"",price:a[2]||""}});
+    const lines=document.getElementById("sr_parts").value.split(/\\n+/).map(x=>x.trim()).filter(Boolean);
+    const parts=lines.map(x=>{const a=x.split(/\\s*[—-]\\s*/);return{name:a[0]||x,qty:a[1]||"",price:a[2]||""}});
     const data={job_id:jobId,work_done:document.getElementById("sr_work").value.trim(),parts,photos:window._heliosReportPhotos||[],customer_signature:signatureData(),customer_note:document.getElementById("sr_customer_note").value.trim(),technician_note:document.getElementById("sr_tech").value.trim(),warranty_months:Number(document.getElementById("sr_warranty").value)||0,service_date:document.getElementById("sr_date").value||null,service_time:document.getElementById("sr_time").value||null};
     await api("/rest/v1/service_reports?on_conflict=job_id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=representation"},body:JSON.stringify({job_id:jobId,team_code:team(),report_data:data,updated_at:new Date().toISOString()})});
+    const job=(state.jobs||[]).find(j=>j.id===jobId);
+    if(job&&window.heliosNewCustomerFromCloud)await window.heliosNewCustomerFromCloud(job,data);
     await updateJob(jobId,{status:"zavrseno"});
-    toast("Servisni zapisnik je sačuvan");
+    toast("Zapisnik je sačuvan, mušterija je upisana u Korisnike, a nalog završen.");
     await loadJobs();
-    serviceReportOpen(jobId);
   }catch(e){toast("Čuvanje zapisnika nije uspelo: "+e.message)}
 }
 
@@ -668,7 +669,7 @@ function drawJobs(){
 
   if(!el)return;
 
-  const a=state.jobs||[];
+  const a=(state.jobs||[]).filter(j=>j.status!=="zavrseno"&&j.status!=="otkazano");
 
   drawCalendar();
 
@@ -733,7 +734,7 @@ function drawJobs(){
 
     </div>
   `:`
-    <div class="empty">Nema servisa.</div>
+    <div class="empty">Nema aktivnih servisnih naloga. Završeni servisi su prebačeni u Korisnike.</div>
   `;
 }
 
@@ -1289,11 +1290,27 @@ async function cloudStatus(id,status){
 
   try{
 
+    const job=(state.jobs||[]).find(x=>x.id===id);
+    if(!job)throw Error("Servisni nalog nije pronađen");
+
+    // Prvo upiši mušteriju i servisnu istoriju, pa tek onda označi nalog završenim.
+    if(status==="zavrseno"&&window.heliosNewCustomerFromCloud){
+      let reportData={};
+      try{
+        const report=await getReport(id);
+        reportData=report?.report_data||{};
+      }catch(reportError){
+        console.warn("Zapisnik nije dostupan; čuvaju se osnovni podaci naloga.",reportError);
+      }
+      await window.heliosNewCustomerFromCloud(job,reportData);
+    }
+
     await updateJob(id,{
       status,
       updated_at:new Date().toISOString()
     });
 
+    toast(status==="zavrseno"?"Servis je završen i prebačen u Korisnike.":"Status servisa je promenjen.");
     await loadJobs();
 
   }catch(e){
@@ -1307,14 +1324,19 @@ async function cloudStatus(id,status){
 
 async function cloudImport(id){
 
-  const j=state.jobs.find(x=>x.id===id);
-
-  if(!j||!window.heliosNewCustomerFromCloud)
-    return;
-
-  await window.heliosNewCustomerFromCloud(j);
-
-  toast("Servis dodat u Korisnike");
+  try{
+    const j=(state.jobs||[]).find(x=>x.id===id);
+    if(!j||!window.heliosNewCustomerFromCloud)return;
+    let reportData={};
+    try{
+      const report=await getReport(id);
+      reportData=report?.report_data||{};
+    }catch(e){}
+    await window.heliosNewCustomerFromCloud(j,reportData);
+    toast("Mušterija i servisna istorija su upisani u Korisnike.");
+  }catch(e){
+    toast("Dodavanje u Korisnike nije uspelo: "+e.message);
+  }
 }
 
 /* FOTOGRAFIJE */
