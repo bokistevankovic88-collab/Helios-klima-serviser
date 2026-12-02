@@ -7,7 +7,8 @@ const ASSETS = [
   "./style.css",
   "./app.js",
   "./cloud.js",
-  "./manifest.json"
+  "./manifest.json",
+  "./helios-background.webp"
 ];
 
 self.addEventListener("install", event => {
