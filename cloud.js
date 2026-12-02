@@ -641,8 +641,8 @@ function signatureData(){const c=document.getElementById("sr_signature");return 
 
 async function serviceReportSave(jobId){
   try{
-    const lines=document.getElementById("sr_parts").value.split(/\\n+/).map(x=>x.trim()).filter(Boolean);
-    const parts=lines.map(x=>{const a=x.split(/\\s*[—-]\\s*/);return{name:a[0]||x,qty:a[1]||"",price:a[2]||""}});
+    const lines=document.getElementById("sr_parts").value.split(/\n+/).map(x=>x.trim()).filter(Boolean);
+    const parts=lines.map(x=>{const a=x.split(/\s*[—-]\s*/);return{name:a[0]||x,qty:a[1]||"",price:a[2]||""}});
     const data={job_id:jobId,work_done:document.getElementById("sr_work").value.trim(),parts,photos:window._heliosReportPhotos||[],customer_signature:signatureData(),customer_note:document.getElementById("sr_customer_note").value.trim(),technician_note:document.getElementById("sr_tech").value.trim(),warranty_months:Number(document.getElementById("sr_warranty").value)||0,service_date:document.getElementById("sr_date").value||null,service_time:document.getElementById("sr_time").value||null};
     await api("/rest/v1/service_reports?on_conflict=job_id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=representation"},body:JSON.stringify({job_id:jobId,team_code:team(),report_data:data,updated_at:new Date().toISOString()})});
     const job=(state.jobs||[]).find(j=>j.id===jobId);
