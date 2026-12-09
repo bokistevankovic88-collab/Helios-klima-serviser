@@ -12,6 +12,7 @@ const state={
   auth:null,
   role:localStorage.getItem(ROLE_KEY)||"bobi",
   jobs:[],
+  deletedJobIds:new Set(),
   finances:[],
   operatingExpenses:[],
   jobPayments:[],
@@ -281,8 +282,14 @@ async function jobs(){
 
   if(!t)throw Error("Nedostaje tim kod");
 
-  return api(
-    `/rest/v1/service_jobs?team_code=${encodeURIComponent("eq."+t)}&order=created_at.desc&limit=100`
+  const rows=await api(
+    `/rest/v1/service_jobs?team_code=${encodeURIComponent("eq."+t)}&order=created_at.desc&limit=100`,
+    {cache:"no-store"}
+  );
+
+  // Sprečava da zastareo ili već započet GET vrati nalog koji je upravo obrisan.
+  return (Array.isArray(rows)?rows:[]).filter(
+    job=>!state.deletedJobIds.has(String(job.id))
   );
 }
 
@@ -344,8 +351,8 @@ async function deleteJob(id){
 
   try{
 
-    // Tražimo potvrdu od Supabase-a da je red zaista obrisan.
-    const deleted = await api(
+    // PostgREST vraća obrisani ID kada je DELETE uspešan.
+    const deleted=await api(
       `/rest/v1/service_jobs?id=eq.${encodeURIComponent(id)}&select=id`,
       {
         method:"DELETE",
@@ -353,23 +360,20 @@ async function deleteJob(id){
       }
     );
 
-    if(!Array.isArray(deleted) || deleted.length === 0){
-      throw Error(
-        "Supabase nije obrisao servis. Proverićemo RLS dozvole i ID naloga."
-      );
+    if(!Array.isArray(deleted) ||
+       !deleted.some(row=>String(row.id)===String(id))){
+      throw Error("Supabase nije potvrdio brisanje ovog servisnog naloga.");
     }
 
-    // Ponovo čitamo bazu; uspeh prikazujemo tek kada servis više nije tamo.
-    const remaining = await jobs();
+    // Zapamti obrisani ID tokom ove sesije da ga paralelni/stari GET
+    // zahtev ili automatsko osvežavanje ne bi vratili u prikaz.
+    state.deletedJobIds.add(String(id));
+    state.jobs=(state.jobs||[]).filter(
+      job=>String(job.id)!==String(id)
+    );
 
-    state.jobs = remaining;
     drawJobs();
-
-    if(remaining.some(job => String(job.id) === String(id))){
-      throw Error("Servis je i dalje prisutan u bazi.");
-    }
-
-    toast("Servis je trajno obrisan iz baze.");
+    toast("Servis je obrisan.");
 
   }catch(e){
 
