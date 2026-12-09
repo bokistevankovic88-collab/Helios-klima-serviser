@@ -853,43 +853,124 @@ function routeDateToday(){
   const d=new Date();
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 }
-function routeMapsUrl(items){
-  const valid=items.filter(j=>(j.address||"").trim());
+const ROUTE_HOME_KEY="helios_route_home_v1";
+let heliosRoutePlan=null;
+let heliosRouteJobs=[];
+function routeHome(){try{return localStorage.getItem(ROUTE_HOME_KEY)||""}catch{return ""}}
+function routeMapsUrl(items,origin){
+  const valid=(items||[]).filter(j=>(j.address||"").trim());
   if(!valid.length)return "";
-  const destination=valid[valid.length-1].address.trim();
-  const params=new URLSearchParams({api:"1",destination,travelmode:"driving"});
+  const params=new URLSearchParams({api:"1",origin:(origin||"").trim()||"Current+Location",destination:valid[valid.length-1].address.trim(),travelmode:"driving"});
   if(valid.length>1)params.set("waypoints",valid.slice(0,-1).map(j=>j.address.trim()).join("|"));
   return "https://www.google.com/maps/dir/?"+params.toString();
 }
+function routePlanDefaults(date,jobsList){
+  return {team_code:team(),route_date:date,start_address:routeHome(),status:"draft",stops:(jobsList||[]).map(j=>({job_id:j.id,status:"pending",arrived_at:null,started_at:null,finished_at:null,note:""})),start_time:null,end_time:null,start_odometer:null,end_odometer:null,updated_at:new Date().toISOString()};
+}
+async function routePlanLoad(date){
+  const rows=await api(`/rest/v1/helios_route_plans?team_code=eq.${encodeURIComponent(team())}&route_date=eq.${encodeURIComponent(date)}&select=*&limit=1`);
+  return rows?.[0]||null;
+}
+async function routePlanSave(plan){
+  plan.team_code=team();plan.updated_at=new Date().toISOString();
+  const rows=await api('/rest/v1/helios_route_plans?on_conflict=team_code,route_date',{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=representation"},body:JSON.stringify(plan)});
+  return rows?.[0]||plan;
+}
+function routeMergeStops(plan,jobsList){
+  const old=Array.isArray(plan?.stops)?plan.stops:[];
+  const map=new Map(old.map(s=>[s.job_id,s]));
+  const current=new Map((jobsList||[]).map(j=>[j.id,j]));
+  const stops=old.filter(s=>current.has(s.job_id));
+  for(const j of jobsList||[])if(!map.has(j.id))stops.push({job_id:j.id,status:"pending",arrived_at:null,started_at:null,finished_at:null,note:""});
+  return stops;
+}
+function routeStopData(stop){return heliosRouteJobs.find(j=>j.id===stop.job_id)||{id:stop.job_id,name:"Servis nije pronađen",address:"",phone:""}}
+function routeTime(value){return value?new Date(value).toLocaleTimeString("sr-RS",{hour:"2-digit",minute:"2-digit"}):"—"}
+function routeStatusLabel(s){return ({pending:"Čeka",arrived:"Stigao",working:"Servis u toku",done:"Završeno",no_show:"Klijent nije tu",postponed:"Odloženo"})[s]||"Čeka"}
+function routeStatusClass(s){return s==="done"?"ok":(s==="no_show"||s==="postponed")?"warn":""}
+function routeStopUpdate(jobId,patch){
+  const s=heliosRoutePlan.stops.find(x=>x.job_id===jobId);if(!s)return;
+  Object.assign(s,patch);routeRender();
+}
+async function routeSaveCurrent(showToast=true){
+  try{if(!heliosRoutePlan)return;heliosRoutePlan.start_address=(document.getElementById("routeHomeAddress")?.value||heliosRoutePlan.start_address||"").trim();
+    heliosRoutePlan.start_odometer=document.getElementById("routeStartKm")?.value||heliosRoutePlan.start_odometer||null;
+    heliosRoutePlan.end_odometer=document.getElementById("routeEndKm")?.value||heliosRoutePlan.end_odometer||null;
+    heliosRoutePlan.stops=heliosRoutePlan.stops||[];
+    await routePlanSave(heliosRoutePlan);if(heliosRoutePlan.start_address)localStorage.setItem(ROUTE_HOME_KEY,heliosRoutePlan.start_address);
+    if(showToast)toast("Ruta je sačuvana i sinhronizovana sa Anom.");
+  }catch(e){toast("Čuvanje rute nije uspelo: "+e.message)}
+}
+async function routeReorder(jobId,delta){
+  const a=heliosRoutePlan.stops,idx=a.findIndex(s=>s.job_id===jobId),to=idx+delta;if(idx<0||to<0||to>=a.length)return;
+  [a[idx],a[to]]=[a[to],a[idx]];await routeSaveCurrent(false);routeRender();
+}
+async function routeSetStopStatus(jobId,status){
+  const s=heliosRoutePlan.stops.find(x=>x.job_id===jobId);if(!s)return;
+  const now=new Date().toISOString(),patch={status};
+  if(status==="arrived")patch.arrived_at=now;
+  if(status==="working")patch.started_at=now;
+  if(status==="done")patch.finished_at=now;
+  Object.assign(s,patch);
+  try{
+    const j=routeStopData(s);
+    if(status==="working"&&j.id)await updateJob(j.id,{status:"teren",updated_at:now});
+    if(status==="done"&&j.id)await updateJob(j.id,{status:"zavrseno",updated_at:now});
+    await routeSaveCurrent(false);toast("Status posete je sačuvan.");routeRender();
+  }catch(e){toast("Status nije sačuvan: "+e.message)}
+}
+async function routeStart(){
+  if(!heliosRoutePlan)return;heliosRoutePlan.status="active";heliosRoutePlan.start_time=new Date().toISOString();
+  await routeSaveCurrent(false);toast("Ruta je započeta.");routeRender();
+}
+async function routeFinish(){
+  if(!heliosRoutePlan)return;heliosRoutePlan.status="finished";heliosRoutePlan.end_time=new Date().toISOString();
+  await routeSaveCurrent(false);toast("Ruta je završena i arhivirana.");routeRender();
+}
+async function routeAddScheduled(){
+  const date=document.getElementById("routeDate")?.value||routeDateToday();
+  const added=heliosRouteJobs.filter(j=>!heliosRoutePlan.stops.some(s=>s.job_id===j.id));
+  heliosRoutePlan.stops.push(...added.map(j=>({job_id:j.id,status:"pending",arrived_at:null,started_at:null,finished_at:null,note:""})));
+  await routeSaveCurrent(false);routeRender();toast(added.length?`Dodato servisa: ${added.length}`:"Svi zakazani servisi su već u ruti.");
+}
+function routeRender(){
+  const p=heliosRoutePlan;if(!p)return;
+  const date=p.route_date||routeDateToday(),stops=p.stops||[],jobsList=stops.map(routeStopData),valid=jobsList.filter(j=>(j.address||"").trim());
+  const maps=routeMapsUrl(jobsList,p.start_address),done=stops.filter(s=>s.status==="done").length,remaining=stops.length-done;
+  document.getElementById("title").textContent="HELIOS RUTE PRO";
+  document.getElementById("screen").innerHTML=`<div class="section">
+    <div class="card">
+      <div class="split"><div><h2>🗺️ HELIOS RUTE PRO</h2><p class="muted">Ana planira · Bobi izvršava · ručna evidencija poseta</p></div><span class="tag">${p.status==="active"?"AKTIVNA":p.status==="finished"?"ZAVRŠENA":"PLANIRANJE"}</span></div>
+      <div class="grid2"><div class="field"><label>Datum руте</label><input id="routeDate" type="date" value="${esc(date)}" onchange="routesOpen(this.value)"></div><div class="field"><label>Polazna kilometraža (km)</label><input id="routeStartKm" type="number" min="0" step="1" placeholder="npr. 302150" value="${esc(p.start_odometer??"")}"></div></div>
+      <div class="field"><label>Početna adresa – kuća</label><input id="routeHomeAddress" value="${esc(p.start_address||"")}" placeholder="Unesi kućnu adresu u aplikaciji"></div>
+      <div class="grid2"><div class="stat"><span>Ukupno klijenata</span><b>${stops.length}</b></div><div class="stat"><span>Završeno / preostalo</span><b>${done} / ${remaining}</b></div></div>
+      <div class="field"><label>Završna kilometraža (km)</label><input id="routeEndKm" type="number" min="0" step="1" placeholder="Unesi na kraju dana" value="${esc(p.end_odometer??"")}"></div>
+      <div class="row" style="flex-wrap:wrap;margin-top:8px"><button class="btn primary" onclick="routeSaveCurrent()">Sačuvaj plan</button><button class="btn" onclick="routeAddScheduled()">＋ Dodaj nove naloge</button></div>
+      <div class="row" style="flex-wrap:wrap;margin-top:8px">${maps?`<a class="btn" style="text-decoration:none" href="${esc(maps)}" target="_blank" rel="noopener">🧭 Otvori celu rutu</a>`:""}${p.status==="draft"?`<button class="btn primary" onclick="routeStart()">▶ Započni rutu</button>`:p.status==="active"?`<button class="btn primary" onclick="routeFinish()">✓ Završi rutu</button>`:""}</div>
+      <p class="hint">Kućna adresa se čuva na ovom uređaju i u planu rute. Unesi je prvi put, pa će ostati zapamćena.</p>
+    </div>
+    ${stops.length?stops.map((s,i)=>{const j=routeStopData(s);const nav=j.address?`https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(p.start_address||"")}&destination=${encodeURIComponent(j.address)}&travelmode=driving`:"";return `<div class="card" style="border-left:4px solid ${s.status==="done"?"#27966a":s.status==="no_show"||s.status==="postponed"?"#d49a36":"#2c83b9"}">
+      <div class="split"><b>${i+1}. ${esc(j.name||"Bez imena")}</b><span class="tag ${routeStatusClass(s.status)}">${routeStatusLabel(s.status)}</span></div>
+      <p style="margin:6px 0">${esc(j.address||"Adresa nije uneta")}</p><small>${esc(j.phone||"")}${j.scheduled_time?" · Termin "+esc(j.scheduled_time.slice(0,5)):""}${j.brand?" · "+esc(j.brand)+" "+esc(j.model||""):""}</small>
+      <p class="hint" style="margin:7px 0">Dolazak: ${routeTime(s.arrived_at)} · Početak: ${routeTime(s.started_at)} · Kraj: ${routeTime(s.finished_at)}</p>
+      <div class="row" style="flex-wrap:wrap;margin-top:8px">${nav?`<a class="btn small" style="text-decoration:none" href="${esc(nav)}" target="_blank" rel="noopener">📍 Navigacija</a>`:""}<button class="btn small" onclick="routeReorder('${esc(j.id)}',-1)" ${i===0?"disabled":""}>↑</button><button class="btn small" onclick="routeReorder('${esc(j.id)}',1)" ${i===stops.length-1?"disabled":""}>↓</button></div>
+      <div class="row" style="flex-wrap:wrap;margin-top:8px"><button class="btn small" onclick="routeSetStopStatus('${esc(j.id)}','arrived')">Stigao</button><button class="btn small" onclick="routeSetStopStatus('${esc(j.id)}','working')">Počeo servis</button><button class="btn small primary" onclick="routeSetStopStatus('${esc(j.id)}','done')">Završen</button></div>
+      <div class="row" style="flex-wrap:wrap;margin-top:6px"><button class="btn small" onclick="routeSetStopStatus('${esc(j.id)}','no_show')">Nije zatečen</button><button class="btn small" onclick="routeSetStopStatus('${esc(j.id)}','postponed')">Odložen</button></div>
+    </div>`}).join(""):`<div class="empty">Nema servisnih naloga за овај дан. Изабери други датум или додај налоге када их Ана закаже.</div>`}
+    <div class="card"><h3>📊 Sažetak rute</h3><div class="stat"><span>Početak</span><b>${routeTime(p.start_time)}</b></div><div class="stat"><span>Završetak</span><b>${routeTime(p.end_time)}</b></div><div class="stat"><span>Pređeno kilometara</span><b>${p.start_odometer!==null&&p.end_odometer!==null&&Number(p.end_odometer)>=Number(p.start_odometer)?Number(p.end_odometer)-Number(p.start_odometer):"Unesi oba stanja"}</b></div></div>
+  </div>`;
+}
 async function routesOpen(date){
   try{
-    if(!configured())throw Error("Cloud nije podešen");
-    if(!state.auth){authScreen();return;}
+    if(!configured())throw Error("Cloud nije podešen");if(!state.auth){authScreen();return;}
     const selected=date||document.getElementById("routeDate")?.value||routeDateToday();
-    state.jobs=await jobs();
-    const items=(state.jobs||[]).filter(j=>j.scheduled_date===selected&&j.status!=="otkazano")
-      .sort((a,b)=>(a.scheduled_time||"99:99").localeCompare(b.scheduled_time||"99:99")||(a.name||"").localeCompare(b.name||"","sr"));
-    const withAddress=items.filter(j=>(j.address||"").trim());
-    const maps=routeMapsUrl(items);
-    document.getElementById("title").textContent="Dnevne rute";
-    document.getElementById("screen").innerHTML=`
-      <div class="section">
-        <div class="card">
-          <div class="split"><div><h2>🗺️ Dnevne rute</h2><p class="muted">Servisi za izabrani dan, poređani po zakazanom vremenu.</p></div><button class="btn" onclick="routesOpen()">Danas</button></div>
-          <div class="field"><label>Izaberi datum</label><input id="routeDate" type="date" value="${esc(selected)}" onchange="routesOpen(this.value)"></div>
-          <div class="stat"><span>Ukupno zakazanih servisa</span><b>${items.length}</b></div>
-          <div class="stat"><span>Adresa sa navigacijom</span><b>${withAddress.length}</b></div>
-          ${maps?`<a class="btn primary" style="display:block;text-align:center;text-decoration:none;margin-top:12px" href="${esc(maps)}" target="_blank" rel="noopener">🧭 Otvori celu rutu u Google Maps</a>`:`<p class="hint">Za navigaciju je potrebna adresa bar jednog servisa.</p>`}
-        </div>
-        ${items.length?items.map((j,i)=>`<div class="card">
-          <div class="split"><b>${i+1}. ${esc(j.name||"Bez imena")}</b><span class="tag">${esc((j.scheduled_time||"").slice(0,5)||"Vreme nije uneto")}</span></div>
-          <p>${esc(j.address||"Adresa nije uneta")}</p>
-          <small>${esc(j.phone||"")}${j.brand?` · ${esc(j.brand)} ${esc(j.model||"")}`:""}</small>
-          ${j.address?`<div class="row" style="margin-top:10px"><a class="btn small" style="text-decoration:none" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(j.address)}" target="_blank" rel="noopener">📍 Navigacija do mušterije</a></div>`:""}
-        </div>`).join(""):`<div class="empty">Nema zakazanih servisa za ovaj dan.</div>`}
-        <p class="hint">Redosled je prema zakazanom vremenu. Optimizaciju najkraće vožnje i ručno menjanje redosleda možemo dodati u sledećoj doradi.</p>
-      </div>`;
-  }catch(e){toast("Dnevne rute: "+e.message);}
+    state.jobs=await jobs();heliosRouteJobs=(state.jobs||[]).filter(j=>j.scheduled_date===selected&&j.status!=="otkazano").sort((a,b)=>(a.scheduled_time||"99:99").localeCompare(b.scheduled_time||"99:99")||(a.name||"").localeCompare(b.name||"","sr"));
+    let saved=null;try{saved=await routePlanLoad(selected)}catch(e){if(/helios_route_plans|relation|does not exist|schema cache/i.test(e.message))throw Error("Potrebna je jednokratna SQL nadogradnja HELIOS RUTE PRO. Pokreni SQL fajl iz ZIP paketa u Supabase SQL Editor-u, pa ponovo otvori Rute.");throw e;}
+    heliosRoutePlan=saved||routePlanDefaults(selected,heliosRouteJobs);
+    heliosRoutePlan.stops=routeMergeStops(heliosRoutePlan,heliosRouteJobs);
+    if(!heliosRoutePlan.start_address)heliosRoutePlan.start_address=routeHome();
+    routeRender();
+  }catch(e){toast("HELIOS RUTE PRO: "+e.message)}
 }
 
 function guaranteeStatus(expiry){
@@ -1864,6 +1945,12 @@ window.serviceReportPrint=serviceReportPrint;
 window.plannerTodayList=plannerTodayList;
 window.guaranteesOpen=guaranteesOpen;
 window.routesOpen=routesOpen;
+window.routeSaveCurrent=routeSaveCurrent;
+window.routeReorder=routeReorder;
+window.routeSetStopStatus=routeSetStopStatus;
+window.routeStart=routeStart;
+window.routeFinish=routeFinish;
+window.routeAddScheduled=routeAddScheduled;
 window.guaranteeSave=guaranteeSave;
 
 })();
