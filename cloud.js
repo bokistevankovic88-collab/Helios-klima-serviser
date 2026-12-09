@@ -240,6 +240,34 @@ function team(){
     "";
 }
 
+/* KARTONI KLIJENATA — SINHRONIZACIJA IZMEĐU UREĐAJA */
+async function syncCustomerRecords(localRows=[]){
+  if(!configured()||!state.auth?.access_token||!team())throw Error("Prijavi se u HELIOS cloud da bi sinhronizovao kartone.");
+  const t=team();
+  const query=`/rest/v1/helios_customers?team_code=eq.${encodeURIComponent(t)}&select=customer_id,customer_data,updated_at&limit=2000`;
+  let remote=await api(query);
+  const remoteById=new Map((remote||[]).map(x=>[String(x.customer_id),x]));
+  const push=[];
+  for(const c of (localRows||[])){
+    if(!c?.id)continue;
+    const old=remoteById.get(String(c.id));
+    const localTime=Date.parse(c.updatedAt||0)||0;
+    const remoteTime=Date.parse(old?.updated_at||0)||0;
+    if(!old||localTime>remoteTime){
+      const safe=JSON.parse(JSON.stringify(c));
+      // Fotografije ostaju bezbedno na uređaju; tekstualna istorija i podaci o klimi se sinhronizuju.
+      safe.photos=[];
+      safe.repairs=(safe.repairs||[]).map(r=>({...r,photo:null}));
+      push.push({team_code:t,customer_id:String(c.id),customer_data:safe,updated_at:c.updatedAt||new Date().toISOString(),updated_by:state.auth?.user?.id||null});
+    }
+  }
+  if(push.length){
+    await api("/rest/v1/helios_customers?on_conflict=team_code,customer_id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify(push)});
+  }
+  remote=await api(query);
+  return (remote||[]).map(x=>({...x.customer_data,id:String(x.customer_id),updatedAt:x.updated_at||x.customer_data?.updatedAt||new Date().toISOString()}));
+}
+
 /* SERVISNI NALOZI */
 
 async function jobs(){
@@ -1757,6 +1785,10 @@ async function cloudScreen(){
     return authScreen();
 
   dashboard();
+  try{
+    const n=await window.heliosSyncCustomersFromCloud?.();
+    if(n)console.info("HELIOS: preuzeto izmenjenih kartona:",n);
+  }catch(e){console.warn("HELIOS customer sync:",e.message)}
 
 }
 
@@ -1774,10 +1806,9 @@ function cloudRole(r){
 
 /* OSVEŽAVANJE */
 
-function cloudRefresh(){
-
-  loadJobs();
-
+async function cloudRefresh(){
+  try{await window.heliosSyncCustomersFromCloud?.();}catch(e){toast("Sinhronizacija kartona: "+e.message)}
+  await loadJobs();
 }
 
 /* ODJAVA */
@@ -1908,6 +1939,7 @@ window.cloudLogin=async()=>{
     dashboard();
 
     await loadJobs();
+    await window.heliosSyncCustomersFromCloud?.();
 
   }catch(e){
 
@@ -1938,6 +1970,7 @@ window.cloudSignup=async()=>{
     dashboard();
 
     await loadJobs();
+    await window.heliosSyncCustomersFromCloud?.();
 
   }catch(e){
 
@@ -1947,6 +1980,7 @@ window.cloudSignup=async()=>{
 
 };
 
+window.heliosCloudSyncCustomers=syncCustomerRecords;
 window.cloudCreateJob=cloudCreateJob;
 window.cloudDeleteJob=deleteJob;
 window.cloudPhoto=cloudPhoto;
