@@ -856,6 +856,33 @@ function routeDateToday(){
 const ROUTE_HOME_KEY="helios_route_home_v1";
 let heliosRoutePlan=null;
 let heliosRouteJobs=[];
+const ROUTE_DEMO_KEY="helios_route_demo_v1";
+let heliosRouteDemo=false;
+function routeDemoSamples(){
+  return [
+    {id:"demo-client-1",name:"DEMO – Marko Petrović",phone:"0600000001",address:"Knez Mihailova 1, Beograd",brand:"Gree",model:"Lomo",scheduled_time:"09:00",symptom:"Slabo hladi"},
+    {id:"demo-client-2",name:"DEMO – Jelena Marković",phone:"0600000002",address:"Bulevar Zorana Đinđića 12, Beograd",brand:"Midea",model:"Mission",scheduled_time:"10:30",symptom:"Potrebno redovno čišćenje"},
+    {id:"demo-client-3",name:"DEMO – Nikola Jovanović",phone:"0600000003",address:"Glavna 18, Zemun, Beograd",brand:"Hisense",model:"Energy",scheduled_time:"12:00",symptom:"Ne pokreće se"},
+    {id:"demo-client-4",name:"DEMO – Milica Ilić",phone:"0600000004",address:"Surčinska 1, Beograd",brand:"Samsung",model:"WindFree",scheduled_time:"13:30",symptom:"Provera rada"},
+    {id:"demo-client-5",name:"DEMO – Stefan Nikolić",phone:"0600000005",address:"Batajnički drum 10, Beograd",brand:"Vivax",model:"R Design",scheduled_time:"15:00",symptom:"Curkanje vode"}
+  ];
+}
+function routeDemoLoad(){try{return JSON.parse(localStorage.getItem(ROUTE_DEMO_KEY)||"null")}catch{return null}}
+function routeDemoPersist(){try{localStorage.setItem(ROUTE_DEMO_KEY,JSON.stringify(heliosRoutePlan))}catch(e){toast("Demo ruta nije sačuvana na ovom uređaju.")}}
+function routeDemoOpen(){
+  heliosRouteDemo=true;heliosRouteJobs=routeDemoSamples();
+  const saved=routeDemoLoad();
+  heliosRoutePlan=saved||{team_code:"DEMO-LOCAL",route_date:routeDateToday(),start_address:"Trg republike, Beograd",status:"draft",stops:heliosRouteJobs.map(j=>({job_id:j.id,status:"pending",arrived_at:null,started_at:null,finished_at:null,note:""})),start_time:null,end_time:null,start_odometer:"302150",end_odometer:null,updated_at:new Date().toISOString(),demo:true};
+  heliosRoutePlan.demo=true;heliosRoutePlan.stops=routeMergeStops(heliosRoutePlan,heliosRouteJobs);routeRender();
+}
+function routeDemoReset(){
+  try{localStorage.removeItem(ROUTE_DEMO_KEY)}catch{}
+  heliosRouteDemo=true;heliosRouteJobs=routeDemoSamples();
+  heliosRoutePlan={team_code:"DEMO-LOCAL",route_date:routeDateToday(),start_address:"Trg republike, Beograd",status:"draft",stops:heliosRouteJobs.map(j=>({job_id:j.id,status:"pending",arrived_at:null,started_at:null,finished_at:null,note:""})),start_time:null,end_time:null,start_odometer:"302150",end_odometer:null,updated_at:new Date().toISOString(),demo:true};
+  routeDemoPersist();routeRender();toast("Demo podaci su vraćeni na početno stanje.");
+}
+function routeDemoExit(){heliosRouteDemo=false;routesOpen(routeDateToday())}
+
 function routeHome(){try{return localStorage.getItem(ROUTE_HOME_KEY)||""}catch{return ""}}
 function routeMapsUrl(items,origin){
   const valid=(items||[]).filter(j=>(j.address||"").trim());
@@ -897,6 +924,7 @@ async function routeSaveCurrent(showToast=true){
     heliosRoutePlan.start_odometer=document.getElementById("routeStartKm")?.value||heliosRoutePlan.start_odometer||null;
     heliosRoutePlan.end_odometer=document.getElementById("routeEndKm")?.value||heliosRoutePlan.end_odometer||null;
     heliosRoutePlan.stops=heliosRoutePlan.stops||[];
+    if(heliosRouteDemo){routeDemoPersist();if(heliosRoutePlan.start_address)localStorage.setItem(ROUTE_HOME_KEY,heliosRoutePlan.start_address);if(showToast)toast("Demo ruta je sačuvana samo na ovom uređaju.");return;}
     await routePlanSave(heliosRoutePlan);if(heliosRoutePlan.start_address)localStorage.setItem(ROUTE_HOME_KEY,heliosRoutePlan.start_address);
     if(showToast)toast("Ruta je sačuvana i sinhronizovana sa Anom.");
   }catch(e){toast("Čuvanje rute nije uspelo: "+e.message)}
@@ -914,8 +942,10 @@ async function routeSetStopStatus(jobId,status){
   Object.assign(s,patch);
   try{
     const j=routeStopData(s);
-    if(status==="working"&&j.id)await updateJob(j.id,{status:"teren",updated_at:now});
-    if(status==="done"&&j.id)await updateJob(j.id,{status:"zavrseno",updated_at:now});
+    if(!heliosRouteDemo){
+      if(status==="working"&&j.id)await updateJob(j.id,{status:"teren",updated_at:now});
+      if(status==="done"&&j.id)await updateJob(j.id,{status:"zavrseno",updated_at:now});
+    }
     await routeSaveCurrent(false);toast("Status posete je sačuvan.");routeRender();
   }catch(e){toast("Status nije sačuvan: "+e.message)}
 }
@@ -940,7 +970,8 @@ function routeRender(){
   document.getElementById("title").textContent="HELIOS RUTE PRO";
   document.getElementById("screen").innerHTML=`<div class="section">
     <div class="card">
-      <div class="split"><div><h2>🗺️ HELIOS RUTE PRO</h2><p class="muted">Ana planira · Bobi izvršava · ručna evidencija poseta</p></div><span class="tag">${p.status==="active"?"AKTIVNA":p.status==="finished"?"ZAVRŠENA":"PLANIRANJE"}</span></div>
+      <div class="split"><div><h2>🗺️ HELIOS RUTE PRO</h2><p class="muted">Ana planira · Bobi izvršava · ručna evidencija poseta</p></div><span class="tag">${heliosRouteDemo?"DEMO · LOKALNO":p.status==="active"?"AKTIVNA":p.status==="finished"?"ZAVRŠENA":"PLANIRANJE"}</span></div>
+      ${heliosRouteDemo?`<div class="card" style="background:#fff8df;border:1px solid #e7c66a;margin:10px 0"><b>🧪 DEMO REŽIM – пробни подаци</b><p class="hint">Ови клијенти су измишљени. Промене се чувају само на овом уређају и не мењају стварне налоге, кориснике или финансије.</p><div class="row" style="flex-wrap:wrap"><button class="btn small" onclick="routeDemoReset()">↻ Ресетуј тест</button><button class="btn small" onclick="routeDemoExit()">Излаз из DEMO режима</button></div></div>`:`<div class="row" style="margin:8px 0"><button class="btn small" onclick="routeDemoOpen()">🧪 Отвори DEMO тест са пробним клијентима</button></div>`}
       <div class="grid2"><div class="field"><label>Datum руте</label><input id="routeDate" type="date" value="${esc(date)}" onchange="routesOpen(this.value)"></div><div class="field"><label>Polazna kilometraža (km)</label><input id="routeStartKm" type="number" min="0" step="1" placeholder="npr. 302150" value="${esc(p.start_odometer??"")}"></div></div>
       <div class="field"><label>Početna adresa – kuća</label><input id="routeHomeAddress" value="${esc(p.start_address||"")}" placeholder="Unesi kućnu adresu u aplikaciji"></div>
       <div class="grid2"><div class="stat"><span>Ukupno klijenata</span><b>${stops.length}</b></div><div class="stat"><span>Završeno / preostalo</span><b>${done} / ${remaining}</b></div></div>
@@ -962,6 +993,7 @@ function routeRender(){
 }
 async function routesOpen(date){
   try{
+    heliosRouteDemo=false;
     if(!configured())throw Error("Cloud nije podešen");if(!state.auth){authScreen();return;}
     const selected=date||document.getElementById("routeDate")?.value||routeDateToday();
     state.jobs=await jobs();heliosRouteJobs=(state.jobs||[]).filter(j=>j.scheduled_date===selected&&j.status!=="otkazano").sort((a,b)=>(a.scheduled_time||"99:99").localeCompare(b.scheduled_time||"99:99")||(a.name||"").localeCompare(b.name||"","sr"));
@@ -1951,6 +1983,9 @@ window.routeSetStopStatus=routeSetStopStatus;
 window.routeStart=routeStart;
 window.routeFinish=routeFinish;
 window.routeAddScheduled=routeAddScheduled;
+window.routeDemoOpen=routeDemoOpen;
+window.routeDemoReset=routeDemoReset;
+window.routeDemoExit=routeDemoExit;
 window.guaranteeSave=guaranteeSave;
 
 })();
