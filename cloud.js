@@ -1023,6 +1023,52 @@ function routeDemoReset(){
 function routeDemoExit(){heliosRouteDemo=false;routesOpen(routeDateToday())}
 
 function routeHome(){try{return localStorage.getItem(ROUTE_HOME_KEY)||""}catch{return ""}}
+// Smart Routes: geocode addresses and optimize the remaining stops by real road distance.
+async function routeGeocodeAddress(address){
+  const q=String(address||"").trim();if(!q)throw Error("Nedostaje adresa.");
+  const url="https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=rs&q="+encodeURIComponent(q+( /serbia|srbija/i.test(q)?"":", Srbija"));
+  const r=await fetch(url,{headers:{"Accept":"application/json","Accept-Language":"sr"}});
+  if(!r.ok)throw Error("Geokodiranje trenutno nije dostupno ("+r.status+").");
+  const rows=await r.json();if(!rows?.length)throw Error("Nije pronađena adresa: "+q);
+  return [Number(rows[0].lon),Number(rows[0].lat)];
+}
+async function routeOptimize(){
+  if(!heliosRoutePlan||!Array.isArray(heliosRoutePlan.stops))return;
+  if(heliosRoutePlan.status!=="draft") {toast("Redosled može da se optimizuje pre početka rute.");return;}
+  const home=(document.getElementById("routeHomeAddress")?.value||heliosRoutePlan.start_address||"").trim();
+  if(!home){toast("Prvo unesi početnu kućnu adresu.");document.getElementById("routeHomeAddress")?.focus();return;}
+  const btn=document.getElementById("routeOptimizeBtn");if(btn){btn.disabled=true;btn.textContent="⏳ Računam najbolju rutu…";}
+  try{
+    heliosRoutePlan.start_address=home;
+    const active=heliosRoutePlan.stops.filter(s=>!['done','no_show','postponed'].includes(s.status));
+    const tail=heliosRoutePlan.stops.filter(s=>['no_show','postponed'].includes(s.status));
+    const done=heliosRoutePlan.stops.filter(s=>s.status==='done');
+    const withAddress=active.map(s=>({stop:s,job:routeStopData(s)})).filter(x=>(x.job.address||'').trim());
+    const withoutAddress=active.filter(s=>!(routeStopData(s).address||'').trim());
+    if(withAddress.length<2){toast("Potrebne su najmanje dve adrese klijenata za optimizaciju.");return;}
+    toast("Pronalazim lokacije klijenata…");
+    const coords=[await routeGeocodeAddress(home)];
+    for(let i=0;i<withAddress.length;i++){
+      if(i>0)await new Promise(resolve=>setTimeout(resolve,1100));
+      coords.push(await routeGeocodeAddress(withAddress[i].job.address));
+    }
+    if(coords.length>50)throw Error("Za jednu optimizaciju podržano je najviše 49 klijenata.");
+    const coordText=coords.map(c=>c.join(',')).join(';');
+    const matrixUrl='https://router.project-osrm.org/table/v1/driving/'+coordText+'?annotations=distance&sources=all&destinations=all';
+    toast("Računam redosled vožnje…");
+    const response=await fetch(matrixUrl);if(!response.ok)throw Error("Servis za izračunavanje rute nije dostupan.");
+    const matrix=await response.json();if(matrix.code!=='Ok'||!Array.isArray(matrix.distances))throw Error("Nije moguće izračunati putne udaljenosti.");
+    const remaining=new Set(withAddress.map((_,i)=>i+1));const ordered=[];let current=0;
+    while(remaining.size){let best=null,bestDistance=Infinity;for(const idx of remaining){const d=matrix.distances[current]?.[idx];if(Number.isFinite(d)&&d<bestDistance){bestDistance=d;best=idx;}}
+      if(best===null)throw Error("Nije pronađena putna veza do jednog od klijenata.");
+      ordered.push(withAddress[best-1].stop);remaining.delete(best);current=best;
+    }
+    heliosRoutePlan.stops=[...done,...ordered,...withoutAddress,...tail];
+    await routeSaveCurrent(false);routeRender();
+    toast("Pametna ruta je optimizovana po udaljenosti vožnje od kuće i sačuvana.");
+  }catch(e){toast("Optimizacija nije uspela: "+e.message);}
+  finally{const b=document.getElementById("routeOptimizeBtn");if(b){b.disabled=false;b.textContent="✨ Optimizuj redosled (najbliži prvi)";}}
+}
 function routeMapsUrl(items,origin){
   const valid=(items||[]).filter(j=>(j.address||"").trim());
   if(!valid.length)return "";
@@ -1115,7 +1161,7 @@ function routeRender(){
       <div class="field"><label>Početna adresa – kuća</label><input id="routeHomeAddress" value="${esc(p.start_address||"")}" placeholder="Unesi kućnu adresu u aplikaciji"></div>
       <div class="grid2"><div class="stat"><span>Ukupno klijenata</span><b>${stops.length}</b></div><div class="stat"><span>Završeno / preostalo</span><b>${done} / ${remaining}</b></div></div>
       <div class="field"><label>Završna kilometraža (km)</label><input id="routeEndKm" type="number" min="0" step="1" placeholder="Unesi na kraju dana" value="${esc(p.end_odometer??"")}"></div>
-      <div class="row" style="flex-wrap:wrap;margin-top:8px"><button class="btn primary" onclick="routeSaveCurrent()">Sačuvaj plan</button><button class="btn" onclick="routeAddScheduled()">＋ Dodaj nove naloge</button></div>
+      <div class="row" style="flex-wrap:wrap;margin-top:8px"><button class="btn primary" id="routeOptimizeBtn" onclick="routeOptimize()">✨ Optimizuj redosled (najbliži prvi)</button><button class="btn" onclick="routeSaveCurrent()">Sačuvaj plan</button><button class="btn" onclick="routeAddScheduled()">＋ Dodaj nove naloge</button></div>
       <div class="row" style="flex-wrap:wrap;margin-top:8px">${maps?`<a class="btn" style="text-decoration:none" href="${esc(maps)}" target="_blank" rel="noopener">🧭 Otvori celu rutu</a>`:""}${p.status==="draft"?`<button class="btn primary" onclick="routeStart()">▶ Započni rutu</button>`:p.status==="active"?`<button class="btn primary" onclick="routeFinish()">✓ Završi rutu</button>`:""}</div>
       <p class="hint">Kućna adresa se čuva na ovom uređaju i u planu rute. Unesi je prvi put, pa će ostati zapamćena.</p>
     </div>
@@ -2136,6 +2182,7 @@ window.serviceReportPrint=serviceReportPrint;
 window.plannerTodayList=plannerTodayList;
 window.guaranteesOpen=guaranteesOpen;
 window.routesOpen=routesOpen;
+window.routeOptimize=routeOptimize;
 window.routeSaveCurrent=routeSaveCurrent;
 window.routeReorder=routeReorder;
 window.routeSetStopStatus=routeSetStopStatus;
