@@ -293,6 +293,37 @@ async function syncOfflineQueue(){
 window.addEventListener("online",()=>{syncOfflineQueue().catch(e=>console.warn("HELIOS offline sync",e))});
 window.addEventListener("offline",()=>{if(typeof toast==="function")toast("Nema interneta — izmene će biti sačuvane na ovom uređaju.")});
 
+
+/* OFFLINE PRO — poseban pregled reda za sinhronizaciju */
+function cloudOfflineOpen(){
+  const queue=readOfflineQueue();
+  const cached=readCachedJobs();
+  const labels={create:"Novi servisni nalog",update:"Izmena servisnog naloga",delete:"Brisanje servisnog naloga"};
+  const rows=queue.map((op,i)=>{
+    const title=op.kind==="create"?(op.job?.name||"Novi nalog"):(op.kind==="delete"?"Servis "+String(op.id||"").slice(0,8):"Servis "+String(op.id||"").slice(0,8));
+    return `<div class="listItem"><div class="main"><b>${esc(labels[op.kind]||"Izmena")}</b><small>${esc(title)} · ${esc(op.queued_at?new Date(op.queued_at).toLocaleString("sr-RS"):"vreme nije zabeleženo")}</small></div><span class="tag warn">ČEKA</span></div>`;
+  }).join("");
+  document.getElementById("title").textContent="Helios — Offline PRO";
+  document.getElementById("screen").innerHTML=`<div class="section">
+    <div class="row"><button class="btn" onclick="window.cloudDashboard()">← Nazad</button><button class="btn" onclick="cloudOfflineOpen()">↻ Osveži</button></div>
+    <div class="card offline-status-card"><div class="split"><h2>📡 Status veze</h2><span class="tag ${navigator.onLine?"ok":"warn"}">${navigator.onLine?"ONLINE":"OFFLINE"}</span></div>
+      <div class="stat"><span>Internet veza</span><b>${navigator.onLine?"Dostupna":"Nije dostupna"}</b></div>
+      <div class="stat"><span>Sačuvani lokalni servisni nalozi</span><b>${cached.length}</b></div>
+      <div class="stat"><span>Izmene na čekanju</span><b>${queue.length}</b></div>
+      <div class="stat"><span>Sinhronizacija</span><b>${state.offlineSyncing?"U TOKU":queue.length?"ČEKA":"AŽURNO"}</b></div>
+      <p class="hint">Novi servisni nalozi, promene statusa i brisanja mogu da sačekaju internet. Izmene se čuvaju na ovom uređaju i šalju u zajedničku bazu kada se veza vrati. Drugi uređaj ih vidi tek nakon uspešne sinhronizacije.</p>
+      <button class="btn primary" ${!navigator.onLine||!queue.length||state.offlineSyncing?"disabled":""} onclick="cloudOfflineSyncNow()">☁️ Sinhronizuj sada</button>
+    </div>
+    <div class="card"><h2>Red za sinhronizaciju</h2>${rows||'<div class="empty">Nema izmena na čekanju. Sve je sinhronizovano.</div>'}</div>
+    <div class="card"><h3>Važno</h3><p class="hint">Offline red je vezan za ovaj uređaj i prijavljeni tim. Nemoj brisati podatke sajta ili memoriju pregledača dok postoje izmene na čekanju. Zapisnici, fotografije i unos finansija zahtevaju internet.</p></div>
+  </div>`;
+}
+async function cloudOfflineSyncNow(){
+  if(!navigator.onLine)return toast("Nema internet veze.");
+  if(!state.auth?.access_token)return toast("Prijavi se u Helios da bi sinhronizovao izmene.");
+  try{await syncOfflineQueue();cloudOfflineOpen();}catch(e){toast("Sinhronizacija nije uspela: "+e.message);cloudOfflineOpen();}
+}
+
 /* KARTONI KLIJENATA — SINHRONIZACIJA IZMEĐU UREĐAJA */
 async function syncCustomerRecords(localRows=[]){
   if(!configured()||!state.auth?.access_token||!team())throw Error("Prijavi se u HELIOS cloud da bi sinhronizovao kartone.");
@@ -2083,7 +2114,10 @@ window.cloudRole=cloudRole;
 window.cloudRefresh=cloudRefresh;
 window.cloudLogout=cloudLogout;
 window.cloudNotify=cloudNotify;
+window.cloudDashboard=dashboard;
 window.cloudFinance=cloudFinance;
+window.cloudOfflineOpen=cloudOfflineOpen;
+window.cloudOfflineSyncNow=cloudOfflineSyncNow;
 window.businessExpenseOpen=businessExpenseOpen;
 window.businessExpenseSave=businessExpenseSave;
 window.cloudFinanceBack=cloudFinanceBack;

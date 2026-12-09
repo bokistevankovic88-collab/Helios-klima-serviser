@@ -547,11 +547,12 @@ async function localFinanceSave(id){try{const all=await getAll(),c=all.find(x=>x
 
 function render(){({home,customers,upcoming,faultsView,modelsView,codesView,tools,aiView,finances:localFinances,dispatcher:window.dispatcher||home}[view]||home)()}
 function home(){layout("Klima servis",`<div class="hero"><h1>Helios Klima Servis Bobby</h1><p>Sve što ti treba na terenu — korisnici, montaže, servisi, popravke, kvarovi, šifre, fotografije i dokumentacija.</p></div><div class="grid">
-<button class="tile" onclick="go('faultsView')"><div class="emoji">🔧</div><b>Atlas kvarova</b><span>Simptom, uzrok, merenja, dijagnostika i rešavanje</span></button>
+<button class="tile pro-tile atlas-pro" onclick="go('faultsView')"><div class="emoji">🔧</div><b>Atlas PRO</b><span>Kvarovi, šifre, modeli, merenja i terenska dijagnostika</span></button>
 <button class="tile" onclick="go('modelsView')"><div class="emoji">❄️</div><b>Modeli klime</b><span>Marka, model, INVERTER i ON/OFF</span></button>
 <button class="tile" onclick="go('customers')"><div class="emoji">👥</div><b>Korisnici</b><span>Servisi, montaže, popravke, fotografije i istorija</span></button>
 <button class="tile" onclick="go('upcoming')"><div class="emoji">🔔</div><b>Predstojeći servisi</b><span>Ko je sledeći na redu i koliko dana je ostalo</span></button>
-<button class="tile" onclick="window.cloudFinance?window.cloudFinance():go('finances')"><div class="emoji">💰</div><b>Finansije PRO</b><span>Prihodi, materijal, opšti troškovi i čista zarada</span></button>
+<button class="tile pro-tile finance-pro" onclick="window.cloudFinance?window.cloudFinance():go('finances')"><div class="emoji">💰</div><b>Finansije PRO</b><span>Dnevna i mesečna zarada, troškovi, dugovanja i grafikoni</span></button>
+<button class="tile pro-tile offline-pro" onclick="window.cloudOfflineOpen?window.cloudOfflineOpen():toast('Offline modul nije učitan. Osveži aplikaciju.')"><div class="emoji">📡</div><b>Offline PRO</b><span>Status veze, red izmena i ručna sinhronizacija</span></button>
 <button class="tile" onclick="window.routesOpen&&window.routesOpen()"><div class="emoji">🗺️</div><b>Dnevne rute</b><span>Dnevni raspored mušterija i navigacija do adresa</span></button>
 <button class="tile" onclick="go('dispatcher')"><div class="emoji">📲</div><b>Ana ↔ Bobi</b><span>Novi servis, statusi i zajednički nalog</span></button>
 <button class="tile" onclick="go('tools')"><div class="emoji">🧰</div><b>Servisni alat</b><span>Šifre, AI pomoćnik, backup i dokumentacija</span></button>
