@@ -235,8 +235,9 @@ async function refresh(){
 }
 
 function team(){
-  // Supabase PostgREST eq filter je osetljiv na velika/mala slova.
-  // Tim kod u HELIOS bazi je kanonizovan na mala slova.
+  // Supabase text filteri su osetljivi na velika/mala slova.
+  // Ana i Bobi imaju isti tim upisan različitim formatom; koristimo
+  // jedinstveni kanonski oblik za sve cloud upite i nove upise.
   return String(
     state.auth?.team_code||
     state.auth?.user?.user_metadata?.team_code||
