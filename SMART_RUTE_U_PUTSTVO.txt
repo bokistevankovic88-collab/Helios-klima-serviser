@@ -1,0 +1,17 @@
+HELIOS SMART ROUTES – dodatak
+
+U ZIP-u su kompletni fajlovi postojeće HELIOS aplikacije, sa dodatim dugmetom „Optimizuj redosled (najbliži prvi)“ na ekranu Dnevne rute.
+
+KAKO RADI
+1. U Dnevne rute unesi početnu kućnu adresu i sačuvaj plan.
+2. Izaberi datum za koji su servisi zakazani.
+3. Pritisni „Optimizuj redosled (najbliži prvi)“.
+4. Aplikacija geokodira adresu kuće i adrese klijenata, zatim računa najbliži sledeći servis po putnoj udaljenosti.
+5. Završeni servisi ostaju na vrhu, a „nije zatečen“ i „odložen“ na kraju. Redosled se čuva u postojećem planu ruta i ručno se i dalje može menjati strelicama.
+
+VAŽNO
+- Za optimizaciju je potrebna internet veza.
+- Adrese kuće i klijenata šalju se servisima OpenStreetMap Nominatim i OSRM radi pronalaženja koordinata i putnih udaljenosti.
+- Ne dodaje se nova tabela i ne menja se struktura baze; koristi se postojeći HELIOS plan ruta.
+- Ne brišu se servisni nalozi, finansije, korisnici ni postojeći podaci.
+- Ako HELIOS RUTE PRO ranije nije aktiviran, ekran ruta može i dalje zahtevati postojeću SQL tabelu helios_route_plans.
