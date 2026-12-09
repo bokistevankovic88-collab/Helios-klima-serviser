@@ -13,6 +13,8 @@ const state={
   role:localStorage.getItem(ROLE_KEY)||"bobi",
   jobs:[],
   deletedJobIds:new Set(),
+  offlineQueue:[],
+  offlineSyncing:false,
   finances:[],
   operatingExpenses:[],
   jobPayments:[],
@@ -246,6 +248,51 @@ function team(){
   ).trim().toLowerCase();
 }
 
+/* OFFLINE PRO — lokalni keš naloga i trajni red izmena */
+function offlineKey(kind){return "helios_offline_"+kind+"_"+(team()||"unconfigured");}
+function readOfflineQueue(){try{return JSON.parse(localStorage.getItem(offlineKey("queue"))||"[]")}catch{return []}}
+function writeOfflineQueue(q){state.offlineQueue=q;localStorage.setItem(offlineKey("queue"),JSON.stringify(q));}
+function cacheJobs(rows){try{localStorage.setItem(offlineKey("jobs"),JSON.stringify(rows||[]))}catch(e){console.warn("HELIOS offline cache full",e)}}
+function readCachedJobs(){try{return JSON.parse(localStorage.getItem(offlineKey("jobs"))||"[]")}catch{return []}}
+function mergeQueuedJobs(rows){let out=[...(rows||[])];for(const op of readOfflineQueue()){if(op.kind==="create"){out=out.filter(x=>x.id!==op.job.id);out.unshift(op.job)}else if(op.kind==="update"){out=out.map(x=>String(x.id)===String(op.id)?{...x,...op.patch,_pendingSync:true}:x)}else if(op.kind==="delete"){out=out.filter(x=>String(x.id)!==String(op.id))}}return out;}
+function queueOffline(op){
+  const q=readOfflineQueue();
+  // Izmene nad lokalno kreiranim nalogom spajaju se u sam create zapis.
+  const pendingCreate=q.find(x=>x.kind==="create"&&String(x.job?.id)===String(op.id));
+  if(pendingCreate&&op.kind==="update"){pendingCreate.job={...pendingCreate.job,...op.patch};writeOfflineQueue(q);}
+  else if(pendingCreate&&op.kind==="delete"){writeOfflineQueue(q.filter(x=>x!==pendingCreate));state.jobs=(state.jobs||[]).filter(x=>String(x.id)!==String(op.id));drawJobs();return;}
+  else {q.push({...op,queued_at:new Date().toISOString()});writeOfflineQueue(q);}
+  state.jobs=mergeQueuedJobs(state.jobs);drawJobs();
+}
+async function syncOfflineQueue(){
+  if(state.offlineSyncing||!navigator.onLine||!state.auth||!team())return;
+  const q=readOfflineQueue();if(!q.length)return;
+  state.offlineSyncing=true;const remain=[];const idMap={};
+  try{
+    for(const op of q){
+      try{
+        if(op.kind==="create"){
+          const payload={...op.job};delete payload.id;delete payload._pendingSync;delete payload._localOnly;
+          const result=await createJob(payload),created=Array.isArray(result)?result[0]:result;
+          if(!created?.id)throw Error("Server nije vratio ID novog naloga");idMap[op.job.id]=created.id;
+          // Push tek nakon potvrđenog upisa u Supabase.
+          try{await fetch(state.config.url.replace(/\/$/,"")+"/functions/v1/send-push",{method:"POST",headers:{apikey:state.config.anonKey,Authorization:"Bearer "+state.auth.access_token,"Content-Type":"application/json"},body:JSON.stringify({job_id:created.id})})}catch(pushErr){console.warn("HELIOS offline push:",pushErr)}
+        }else if(op.kind==="update"){
+          const real=idMap[op.id]||op.id;await updateJob(real,op.patch);
+        }else if(op.kind==="delete"){
+          const real=idMap[op.id]||op.id;
+          await api(`/rest/v1/service_jobs?id=eq.${encodeURIComponent(real)}`,{method:"DELETE",headers:{Prefer:"return=minimal"}});
+        }
+      }catch(err){remain.push(op);console.warn("HELIOS queued change retained:",err.message)}
+    }
+    writeOfflineQueue(remain);
+    if(!remain.length){await loadJobs();toast("Offline izmene su sinhronizovane.")}
+    else {state.jobs=mergeQueuedJobs(readCachedJobs());drawJobs()}
+  }finally{state.offlineSyncing=false}
+}
+window.addEventListener("online",()=>{syncOfflineQueue().catch(e=>console.warn("HELIOS offline sync",e))});
+window.addEventListener("offline",()=>{if(typeof toast==="function")toast("Nema interneta — izmene će biti sačuvane na ovom uređaju.")});
+
 /* KARTONI KLIJENATA — SINHRONIZACIJA IZMEĐU UREĐAJA */
 async function syncCustomerRecords(localRows=[]){
   if(!configured()||!state.auth?.access_token||!team())throw Error("Prijavi se u HELIOS cloud da bi sinhronizovao kartone.");
@@ -376,10 +423,10 @@ async function deleteJob(id){
     toast("Servis je obrisan.");
 
   }catch(e){
-
     console.error("HELIOS DELETE ERROR:",e);
-    toast("Brisanje nije uspelo: "+e.message);
-
+    if(!navigator.onLine||/fetch|network|failed to fetch|load failed/i.test(e.message||"")){
+      queueOffline({kind:"delete",id});state.deletedJobIds.add(String(id));state.jobs=(state.jobs||[]).filter(x=>String(x.id)!==String(id));drawJobs();toast("Brisanje je zabeleženo offline i čeka potvrdu servera.");
+    }else toast("Brisanje nije uspelo: "+e.message);
   }
 }
 
@@ -764,7 +811,7 @@ function drawJobs(){
 
   drawCalendar();
 
-  el.innerHTML=a.length?`
+  el.innerHTML=`<div class="card"><div class="split"><b>${navigator.onLine?"🟢 Online":"🟠 Offline — lokalni režim"}</b><span class="tag ${readOfflineQueue().length?"warn":"ok"}">${readOfflineQueue().length?readOfflineQueue().length+" izmena čeka slanje":"Sinhronizovano"}</span></div><p class="hint">Offline se čuvaju novi nalozi, promene statusa i brisanja. Zapisnik, finansije i fotografije zahtevaju internet.</p></div>`+(a.length?`
     <div class="cloudList">
 
       ${a.map(j=>`
@@ -779,7 +826,7 @@ function drawJobs(){
             ${j.scheduled_date?`<small>📅 Termin: ${esc(j.scheduled_date)}${j.scheduled_time?` · ${esc(String(j.scheduled_time).slice(0,5))}`:""}</small>`:`<small class="muted">Termin nije određen</small>`}
             </div>
 
-            ${statusTag(j.status)}
+            ${j._pendingSync?'<span class="tag warn">ČEKA SINHRONIZACIJU</span>':statusTag(j.status)}
 
           </div>
 
@@ -826,7 +873,7 @@ function drawJobs(){
     </div>
   `:`
     <div class="empty">Nema aktivnih servisnih naloga. Završeni servisi su prebačeni u Korisnike.</div>
-  `;
+  `);
 }
 
 
@@ -1206,6 +1253,9 @@ function drawFinance(){
   const net=a=>sumIncome(a)-sumCost(a);
   const totalOutstanding=records.reduce((sum,r)=>sum+financeBalance(r),0);
   const dailyProfit=net(daily)-sumExpense(expDaily),monthProfit=net(current)-sumExpense(expMonth),yearProfit=net(yearly)-sumExpense(expYear),allProfit=net(records)-sumExpense(expenses);
+  const monthBars=[];
+  for(let back=5;back>=0;back--){const d=new Date(today.getFullYear(),today.getMonth()-back,1),key=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"),label=d.toLocaleDateString("sr-RS",{month:"short"});const rr=records.filter(x=>String(x.work_date||"").slice(0,7)===key),ee=expenses.filter(x=>String(x.expense_date||"").slice(0,7)===key);monthBars.push({label,value:net(rr)-sumExpense(ee)});}
+  const peak=Math.max(1,...monthBars.map(x=>Math.abs(x.value)));
   document.getElementById("title").textContent="Helios — Finansije PRO";
   document.getElementById("screen").innerHTML=`<div class="section">
     <div class="row"><button class="btn" onclick="cloudFinanceBack()">← Nazad</button><button class="btn" onclick="cloudFinance()">↻ Osveži</button><button class="btn primary" onclick="businessExpenseOpen()">＋ Opšti trošak</button></div>
@@ -1220,6 +1270,7 @@ function drawFinance(){
       <div class="stat"><span>Ukupno dugovanje klijent</span><b class="money">${money(totalOutstanding)}</b></div>
       <p class="hint">Čista zarada = naplaćeno − materijal po poslovima − opšti poslovni troškovi. Obračun uključuje samo evidentirane finansije.</p>
     </div>
+    <div class="card"><h2>Trend čiste zarade — poslednjih 6 meseci</h2><div class="helios-chart">${monthBars.map(x=>`<div class="helios-bar-col"><b>${money(x.value)}</b><div class="helios-bar-track"><i style="height:${Math.max(3,Math.round(Math.abs(x.value)/peak*100))}%;${x.value<0?'background:#c66b72':''}"></i></div><small>${esc(x.label)}</small></div>`).join("")}</div><p class="hint">Grafikon koristi evidentirane prihode, materijal i opšte troškove. Mesec bez unosa prikazuje nulu.</p></div>
     <div class="card"><div class="split"><h2>Opšti poslovni troškovi</h2><button class="btn small primary" onclick="businessExpenseOpen()">＋ Dodaj</button></div>
       ${expenses.length?expenses.slice(0,30).map(e=>`<div class="listItem"><div class="main"><b>${esc(e.category||"Trošak")} · ${money(e.amount)}</b><small>${esc(e.expense_date||"")} · ${esc(e.description||"")} ${e.note?" · "+esc(e.note):""}</small></div></div>`).join(""):`<div class="empty">Još nema unetih opštih troškova.</div>`}
     </div>
@@ -1373,14 +1424,14 @@ async function loadJobs(){
       return;
     }
 
-    state.jobs=await jobs();
-
-    drawJobs();
+    if(!navigator.onLine){state.jobs=mergeQueuedJobs(readCachedJobs());drawJobs();return;}
+    state.jobs=await jobs();cacheJobs(state.jobs);state.jobs=mergeQueuedJobs(state.jobs);drawJobs();
+    if(readOfflineQueue().length)syncOfflineQueue().catch(err=>console.warn("HELIOS sync:",err));
 
   }catch(e){
-
-    toast("Cloud: "+e.message);
-
+    if(!navigator.onLine||/fetch|network|failed to fetch|load failed/i.test(e.message||"")){
+      state.jobs=mergeQueuedJobs(readCachedJobs());drawJobs();
+    }else toast("Cloud: "+e.message);
   }
 }
 
@@ -1482,9 +1533,12 @@ async function cloudCreateJob(){
     await loadJobs();
 
   }catch(e){
-
-    toast("Slanje nije uspelo: "+e.message);
-
+    if(!navigator.onLine||/fetch|network|failed to fetch|load failed/i.test(e.message||"")){
+      const j={name:document.getElementById("j_name")?.value.trim()||"",phone:document.getElementById("j_phone")?.value.trim()||"",address:document.getElementById("j_address")?.value.trim()||"",maps_url:document.getElementById("j_maps")?.value.trim()||"",brand:document.getElementById("j_brand")?.value||"",model:document.getElementById("j_model")?.value.trim()||"",symptom:document.getElementById("j_symptom")?.value.trim()||"",note:document.getElementById("j_note")?.value.trim()||"",scheduled_date:document.getElementById("j_date")?.value||null,scheduled_time:document.getElementById("j_time")?.value||null,status:"novo",id:"local-"+crypto.randomUUID(),_pendingSync:true,_localOnly:true,created_at:new Date().toISOString()};
+      if(!j.name||!j.phone)return toast("Unesi ime i telefon");
+      // Fotografija se ne stavlja u red zbog ograničenja lokalnog prostora; može se dodati nakon sinhronizacije.
+      queueOffline({kind:"create",job:j});toast("Servis je sačuvan na ovom uređaju i čeka internet. Fotografiju dodaj nakon sinhronizacije.");
+    }else toast("Slanje nije uspelo: "+e.message);
   }
 }
 
@@ -1518,9 +1572,10 @@ async function cloudStatus(id,status){
     await loadJobs();
 
   }catch(e){
-
-    toast("Status nije promenjen: "+e.message);
-
+    if(!navigator.onLine||/fetch|network|failed to fetch|load failed/i.test(e.message||"")){
+      queueOffline({kind:"update",id,patch:{status,updated_at:new Date().toISOString()}});
+      toast("Promena statusa je sačuvana offline i čeka sinhronizaciju.");
+    }else toast("Status nije promenjen: "+e.message);
   }
 }
 
@@ -1841,6 +1896,7 @@ function cloudRole(r){
 
 async function cloudRefresh(){
   try{await window.heliosSyncCustomersFromCloud?.();}catch(e){toast("Sinhronizacija kartona: "+e.message)}
+  if(navigator.onLine)await syncOfflineQueue();
   await loadJobs();
 }
 
@@ -1969,6 +2025,7 @@ window.cloudLogin=async()=>{
 
     await login(email,password,teamCode);
 
+    state.offlineQueue=readOfflineQueue();
     dashboard();
 
     await loadJobs();
@@ -2000,6 +2057,7 @@ window.cloudSignup=async()=>{
     if(!d.access_token)
       return toast("Nalog je napravljen. Potvrdi email pa se prijavi.");
 
+    state.offlineQueue=readOfflineQueue();
     dashboard();
 
     await loadJobs();
