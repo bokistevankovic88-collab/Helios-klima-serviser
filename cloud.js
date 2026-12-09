@@ -235,9 +235,13 @@ async function refresh(){
 }
 
 function team(){
-  return state.auth?.team_code||
+  // Supabase PostgREST eq filter je osetljiv na velika/mala slova.
+  // Tim kod u HELIOS bazi je kanonizovan na mala slova.
+  return String(
+    state.auth?.team_code||
     state.auth?.user?.user_metadata?.team_code||
-    "";
+    ""
+  ).trim().toLowerCase();
 }
 
 /* KARTONI KLIJENATA — SINHRONIZACIJA IZMEĐU UREĐAJA */
