@@ -374,7 +374,9 @@ async function jobs(){
 async function financeRows(){
   const t=team();
   if(!t)throw Error("Nedostaje tim kod");
-  return api(`/rest/v1/service_finances?team_code=${encodeURIComponent("eq."+t)}&order=work_date.desc,created_at.desc&limit=500`);
+  // RLS već ograničava rezultate na korisnikov tim. Ne filtriramo team_code
+  // ovde jer stariji finansijski zapisi mogu imati isti kod velikim slovima.
+  return api(`/rest/v1/service_finances?select=*&order=work_date.desc,created_at.desc&limit=500`,{cache:"no-store"});
 }
 
 async function operatingExpenseRows(){
