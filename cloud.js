@@ -334,22 +334,46 @@ async function updateJob(id,patch){
 
 async function deleteJob(id){
 
+  if(!id){
+    toast("Nedostaje ID servisa.");
+    return;
+  }
+
   if(!confirm("Da li sigurno želiš da obrišeš ovaj servisni nalog?"))
     return;
 
   try{
 
-    await api(
-      `/rest/v1/service_jobs?id=eq.${encodeURIComponent(id)}`,
-      {method:"DELETE"}
+    // Tražimo potvrdu od Supabase-a da je red zaista obrisan.
+    const deleted = await api(
+      `/rest/v1/service_jobs?id=eq.${encodeURIComponent(id)}&select=id`,
+      {
+        method:"DELETE",
+        headers:{Prefer:"return=representation"}
+      }
     );
 
-    toast("Servisni nalog je obrisan");
+    if(!Array.isArray(deleted) || deleted.length === 0){
+      throw Error(
+        "Supabase nije obrisao servis. Proverićemo RLS dozvole i ID naloga."
+      );
+    }
 
-    await loadJobs();
+    // Ponovo čitamo bazu; uspeh prikazujemo tek kada servis više nije tamo.
+    const remaining = await jobs();
+
+    state.jobs = remaining;
+    drawJobs();
+
+    if(remaining.some(job => String(job.id) === String(id))){
+      throw Error("Servis je i dalje prisutan u bazi.");
+    }
+
+    toast("Servis je trajno obrisan iz baze.");
 
   }catch(e){
 
+    console.error("HELIOS DELETE ERROR:",e);
     toast("Brisanje nije uspelo: "+e.message);
 
   }
